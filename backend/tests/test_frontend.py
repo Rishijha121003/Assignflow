@@ -1,4 +1,5 @@
 import re
+from pathlib import Path
 
 
 def test_frontend_root_serves_html(client):
@@ -2058,3 +2059,120 @@ def test_frontend_classes_page_layout_contract(client):
     assert ".classes-toolbar-right" in css
     assert "repeat(auto-fill, minmax(340px, 1fr))" in css
     assert "repeat(2, 1fr)" in css
+
+
+def test_teacher_submissions_modal_contracts_and_error_handling(client):
+    """
+    Verify AssignFlow 2.0 Teacher Submissions Modal contracts:
+    1. normalizeAssignmentParam handles assignment objects, numeric IDs, string IDs, and provides fallbacks
+    2. formatApiErrorMessage safely unpacks FastAPI 422 error details and prevents [object Object]
+    3. openTeacherSubmissionsModal initializes title, class, loading count, and clears error alerts
+    4. closeTeacherSubmissionsModal cleanly resets all state, rows, alerts, and count
+    5. handleExportCsv and handleDownloadZip validate assignment ID and use formatted error messages
+    """
+    repo_root = Path(__file__).resolve().parent.parent.parent
+    app_js = (repo_root / "frontend" / "js" / "app.js").read_text(encoding="utf-8")
+
+    # 1. normalizeAssignmentParam contract
+    assert "function normalizeAssignmentParam" in app_js
+    assert "asgnObj.title = (resolvedTitle && resolvedTitle !== \"undefined\") ? String(resolvedTitle) : \"Assignment\";" in app_js
+    assert "asgnObj.class_name = (resolvedSubject && resolvedSubject !== \"undefined\") ? String(resolvedSubject) : \"General\";" in app_js
+
+    # 2. formatApiErrorMessage contract
+    assert "function formatApiErrorMessage" in app_js
+    assert 'return trimmed === "[object Object]" || trimmed === "" ? fallback : err;' in app_js
+    assert "Array.isArray(err.detail)" in app_js
+
+    # 3. openTeacherSubmissionsModal initialization contract
+    assert "async function openTeacherSubmissionsModal(assignment, maybeTitle, maybeClassName)" in app_js
+    assert "elements.teacherSubmissionsCount.textContent = \"Loading...\";" in app_js
+    assert "elements.teacherSubmissionsAssignmentTitle.textContent = `${resolved.title} • ${resolved.class_name}`;" in app_js
+
+    # 4. Error state & Retry contract
+    assert "elements.teacherSubmissionsCount.textContent = \"—\";" in app_js
+    assert "retryTeacherSubmissionsBtn" in app_js
+    assert "retryBtn.addEventListener(\"click\", () => fetchTeacherSubmissions(asgn));" in app_js
+
+    # 5. Clean reset on modal close
+    assert "function closeTeacherSubmissionsModal()" in app_js
+    assert "state.currentGradingAssignment = null;" in app_js
+    assert "state.currentGradingSubmissions = [];" in app_js
+    assert 'elements.teacherSubmissionsCount.textContent = "0";' in app_js
+
+    # 6. Export and ZIP validation
+    assert "if (!assignment || !assignment.id) {" in app_js
+    assert 'showToast("No active assignment to export.", "warning");' in app_js
+    assert 'showToast("No active assignment to download.", "warning");' in app_js
+
+    # 7. Modals HTML markup contract
+    modals_html = (repo_root / "frontend" / "components" / "modals.html").read_text(encoding="utf-8")
+    assert 'id="teacherSubmissionsModalBackdrop"' in modals_html
+    assert 'id="teacherSubmissionsAssignmentTitle"' in modals_html
+    assert 'id="teacherSubmissionsAlert"' in modals_html
+    assert 'id="teacherSubmissionsCount"' in modals_html
+    assert 'id="teacherExportCsvBtn"' in modals_html
+    assert 'id="teacherDownloadZipBtn"' in modals_html
+    assert 'id="teacherSubmissionsTableContainer"' in modals_html
+    assert 'id="teacherSubmissionsEmptyState"' in modals_html
+
+
+def test_submission_state_and_refresh_synchronization():
+    """
+    Validates BUG 1 fixes:
+    - Submission success immediately re-renders class detail view without requiring page reload.
+    - Duplicate submissions are prevented by client guard routing to viewSubmission.
+    - Class assignments tab maps NOT_SUBMITTED, SUBMITTED, RETURNED, and GRADED states correctly.
+    - String and integer keys are both indexed in state.mySubmissions.
+    """
+    repo_root = Path(__file__).resolve().parent.parent.parent
+    app_js = (repo_root / "frontend" / "js" / "app.js").read_text(encoding="utf-8")
+
+    # 1. refreshViewsAfterSubmission contract
+    assert "function refreshViewsAfterSubmission(data, wasResubmission = false)" in app_js
+    assert "renderSubjectDetailView();" in app_js
+    assert "applyFiltersAndRender();" in app_js
+    assert "filterAndRenderSubmissions();" in app_js
+    assert "state.mySubmissions[asId] = data;" in app_js
+    assert "state.mySubmissions[String(asId)] = data;" in app_js
+
+    # 2. Duplicate submission prevention guard
+    assert "if (existingSub && !isResubmission) {" in app_js
+    assert 'showToast("You have already submitted work for this assignment.", "info");' in app_js
+    assert "openViewSubmissionModal(assignment, existingSub);" in app_js
+
+    # 3. Class assignments tab 4-state presentation
+    assert "const mySub = (state.mySubmissions && (state.mySubmissions[as.id] || state.mySubmissions[String(as.id)]))" in app_js
+    assert '<span class="submission-pill status-unsubmitted">Not Submitted</span>' in app_js
+    assert "Submit Work" in app_js
+    assert "↻ Needs Resubmission" in app_js
+    assert "Resubmit Work" in app_js
+    assert "View Grade" in app_js
+    assert "View Submission" in app_js
+
+    # 4. fetchStudentSubmissions dual key population
+    assert "state.mySubmissions[assignment.id] = sub;" in app_js
+    assert "state.mySubmissions[String(assignment.id)] = sub;" in app_js
+
+
+def test_session_restoration_and_cache_control_headers(client):
+    """
+    Validates BUG 2 fixes:
+    - Root GET / serves Cache-Control: no-cache, must-revalidate to prevent stale cached HTML.
+    - checkCurrentUser does not bail out prematurely on missing localStorage token; validates session against /api/auth/me with credentials: same-origin.
+    """
+    repo_root = Path(__file__).resolve().parent.parent.parent
+    app_js = (repo_root / "frontend" / "js" / "app.js").read_text(encoding="utf-8")
+
+    # 1. checkCurrentUser contract
+    assert "async function checkCurrentUser()" in app_js
+    assert 'fetch(API_ENDPOINTS.authMe, {' in app_js
+    assert 'credentials: "same-origin"' in app_js
+    # Ensure premature bailout is removed
+    assert "if (!token) {\n    state.currentUser = null;" not in app_js
+
+    # 2. Cache-Control headers on root FileResponse
+    resp = client.get("/")
+    assert resp.status_code == 200
+    cache_header = resp.headers.get("cache-control", "")
+    assert "no-cache" in cache_header or "must-revalidate" in cache_header
+

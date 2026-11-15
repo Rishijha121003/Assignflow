@@ -8,7 +8,8 @@
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-14%2B-336791?logo=postgresql&logoColor=white)](https://www.postgresql.org/)
 [![SQLAlchemy](https://img.shields.io/badge/SQLAlchemy-2.0%2B-red)](https://www.sqlalchemy.org/)
 [![Vanilla JS](https://img.shields.io/badge/Frontend-Vanilla%20JS%20%7C%20HTML5%20%7C%20CSS3-F7DF1E?logo=javascript&logoColor=black)](https://developer.mozilla.org/en-US/docs/Web/JavaScript)
-[![Pytest](https://img.shields.io/badge/Tests-147%20Passed-brightgreen?logo=pytest&logoColor=white)](https://docs.pytest.org/)
+[![Version](https://img.shields.io/badge/Version-0.4.0-blue)](https://img.shields.io/badge/Version-0.4.0-blue)
+[![Pytest](https://img.shields.io/badge/Tests-278%20Passed-brightgreen?logo=pytest&logoColor=white)](https://docs.pytest.org/)
 
 ---
 
@@ -108,7 +109,7 @@ AssignFlow follows a clean decoupled client-server architecture. The backend exp
 | **Frontend Architecture** | Semantic HTML5, CSS3, Vanilla JS (ES6+) | Instant page loads, zero runtime bundle overhead, hash-based SPA routing without complex build steps. |
 | **Document Processing** | [Mammoth](https://github.com/mwilliamson/python-mammoth) | Converts DOCX to clean HTML for safe in-browser previews inside SpeedGrader. |
 | **Security & Auth** | `bcrypt` + `pyjwt` | Industry-standard password hashing and cryptographically signed JWT cookies. |
-| **Testing Suite** | [Pytest](https://docs.pytest.org/) + FastAPI `TestClient` | 147 automated unit, integration, and security regression tests. |
+| **Testing Suite** | [Pytest](https://docs.pytest.org/) + FastAPI `TestClient` | 278 automated unit, integration, and security regression tests. |
 
 ---
 
@@ -254,7 +255,7 @@ Once the server is running, access the following endpoints in your browser:
 
 ## Testing & Quality Assurance
 
-AssignFlow maintains a test suite of **147 automated tests** covering authentication, grading logic, file handling, export safety, and frontend integrity.
+AssignFlow maintains a test suite of **278 automated tests** covering authentication, grading logic, file handling, export safety, and frontend integrity.
 
 ```bash
 # Run the complete test suite
@@ -321,7 +322,7 @@ AssignFlow/
 │   │   │   └── user.py            # User authentication model
 │   │   ├── schemas/               # Pydantic validation schemas
 │   │   └── main.py                # FastAPI entry point, CORS, and static mounting
-│   ├── tests/                     # 147 Pytest test cases
+│   ├── tests/                     # 278 Pytest test cases
 │   └── requirements.txt           # Python backend dependencies
 ├── frontend/
 │   ├── components/                # Modular HTML components (navbar, sidebar, modals, drawer)
