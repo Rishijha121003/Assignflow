@@ -81,6 +81,17 @@
           <span class="btn-spinner" id="loginSpinner" style="display: none;"></span>
           <span id="loginBtnText">Sign In</span>
         </button>
+        <div class="auth-demo-section" style="margin-top: 1.15rem; padding-top: 0.9rem; border-top: 1px solid var(--border-subtle); text-align: center;">
+          <span style="display: block; font-size: 0.75rem; text-transform: uppercase; font-weight: 600; color: var(--text-muted); margin-bottom: 0.65rem; letter-spacing: 0.04em;">⚡ One-Click Demo Sign In</span>
+          <div style="display: flex; gap: 0.5rem; justify-content: center;">
+            <button type="button" class="btn btn-outline btn-xs" onclick="quickLoginAs('teacher')" style="font-size: 0.78rem; padding: 0.4rem 0.75rem;">
+              <span>👨‍🏫 Teacher</span>
+            </button>
+            <button type="button" class="btn btn-outline btn-xs" onclick="quickLoginAs('student')" style="font-size: 0.78rem; padding: 0.4rem 0.75rem;">
+              <span>🎓 Student</span>
+            </button>
+          </div>
+        </div>
         <p class="auth-terms-note">Protected by AssignFlow session security. <a href="#privacy" class="auth-legal-link" data-nav="privacy">Privacy Policy</a></p>
       </form>
 
@@ -277,14 +288,20 @@
           <div id="submitWorkResubmitDeadline" style="margin-top: 0.25rem; font-size: 0.8rem; font-weight: 500;"></div>
         </div>
 
+        <!-- Upload Mode Switcher -->
+        <div class="submission-mode-tabs" style="display: flex; gap: 0.5rem; margin-bottom: 1rem;">
+          <button type="button" class="btn btn-sm btn-primary" id="btnSubmitModeFile" style="flex: 1;">Single Document (PDF/DOCX)</button>
+          <button type="button" class="btn btn-sm btn-secondary" id="btnSubmitModePhotos" style="flex: 1;">Capture / Photos (PDF)</button>
+        </div>
+
         <!-- File Upload Dropzone -->
-        <div class="form-group">
+        <div class="form-group" id="documentUploadGroup">
           <label class="form-label" for="submissionFileInput">
             <span>Completed Work File <span class="required">*</span></span>
             <span class="field-hint">(PDF, DOCX, DOC, TXT, or ZIP &bull; Max 10MB)</span>
           </label>
           <div class="file-dropzone" id="submissionDropzone">
-            <input type="file" id="submissionFileInput" class="file-input-hidden" accept=".pdf,.docx,.doc,.txt,.zip" required>
+            <input type="file" id="submissionFileInput" class="file-input-hidden" accept=".pdf,.docx,.doc,.txt,.zip">
             <div class="dropzone-content" id="submissionDropzoneContent">
               <div class="dropzone-icon">
                 <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -303,6 +320,35 @@
             </div>
           </div>
           <span class="field-error" id="submissionFileError"></span>
+        </div>
+
+        <!-- Multi-Photo Upload Dropzone (Mobile / Camera capture) -->
+        <div class="form-group" id="photosUploadGroup" style="display: none;">
+          <label class="form-label" for="submissionPhotosInput">
+            <span>Select Handwritten Pages / Photos <span class="required">*</span></span>
+            <span class="field-hint">(Auto-compiled to PDF &bull; Max 30 photos)</span>
+          </label>
+          <div class="file-dropzone" id="submissionPhotosDropzone" style="min-height: 120px;">
+            <input type="file" id="submissionPhotosInput" class="file-input-hidden" accept="image/jpeg,image/png,image/webp,image/heic" multiple>
+            <div class="dropzone-content" id="submissionPhotosDropzoneContent">
+              <div class="dropzone-icon">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path>
+                  <circle cx="12" cy="13" r="4"></circle>
+                </svg>
+              </div>
+              <p class="dropzone-title">Click to take photos or select pages</p>
+              <p class="dropzone-desc">Images will be auto-rotated, compressed, and merged into a single PDF</p>
+            </div>
+            <div id="selectedPhotosContainer" style="display: none; padding: 0.5rem; width: 100%;">
+              <div id="selectedPhotosList" style="display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 0.5rem;"></div>
+              <div style="font-size: 0.75rem; color: #64748b; display: flex; justify-content: space-between; align-items: center;">
+                <span id="photosCountLabel">0 photos selected</span>
+                <button type="button" class="btn btn-xs btn-outline-danger" id="btnClearPhotos">Clear All</button>
+              </div>
+            </div>
+          </div>
+          <span class="field-error" id="submissionPhotosError"></span>
         </div>
 
         <!-- Optional Notes -->
@@ -685,6 +731,23 @@
               <span class="meta-label">Student Notes:</span>
               <div class="grading-student-notes-content" id="gradingStudentNotes">—</div>
             </div>
+
+            <!-- Version Switcher -->
+            <div style="display: flex; align-items: center; justify-content: space-between; margin-top: 0.5rem; padding-top: 0.5rem; border-top: 1px solid var(--border-color, #e2e8f0);">
+              <span class="meta-label" style="font-size: 0.75rem;">Attempt Version:</span>
+              <select id="speedGraderVersionSelect" class="form-input text-xs" style="padding: 2px 6px; width: auto; max-width: 160px; height: 26px; font-size: 0.75rem;">
+                <option value="1">Version 1 (Active)</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- Physical Lab Verification Status Banner -->
+          <div id="gradingVerificationBanner" style="display: none; padding: 0.65rem; border-radius: var(--radius-sm); margin-bottom: 1rem; font-size: 0.8rem; align-items: center; justify-content: space-between; background: rgba(59, 130, 246, 0.08); border: 1px solid rgba(59, 130, 246, 0.25);">
+            <div style="display: flex; align-items: center; gap: 0.5rem;">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#2563eb" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+              <span id="gradingVerificationStatusText" style="color: #1e3a8a; font-weight: 600;">Lab Verification: Pending</span>
+            </div>
+            <button class="btn btn-xs btn-primary" id="btnSpeedGraderVerifyNow" type="button">Sign Off</button>
           </div>
 
           <!-- Pending Re-evaluation Request Banner (Teacher workspace) -->
@@ -721,6 +784,19 @@
             <div class="form-group" style="margin-top: 1rem;">
               <label for="gradingFeedbackInput" class="form-label">Teacher Feedback</label>
               <textarea id="gradingFeedbackInput" class="form-textarea" rows="4" placeholder="Enter constructive feedback for the student..."></textarea>
+              
+              <!-- Quick Feedback Tag Chips -->
+              <div class="feedback-tags-section" style="margin-top: 0.5rem;">
+                <span class="meta-label" style="font-size: 0.72rem; color: var(--text-muted, #64748b);">Quick Feedback Tags:</span>
+                <div class="feedback-tags-list" style="display: flex; flex-wrap: wrap; gap: 0.35rem; margin-top: 0.35rem;" id="speedGraderTagsList">
+                  <button type="button" class="btn btn-xs btn-outline-secondary btn-feedback-tag" data-tag="Clean Code">Clean Code</button>
+                  <button type="button" class="btn btn-xs btn-outline-secondary btn-feedback-tag" data-tag="Well Documented">Well Documented</button>
+                  <button type="button" class="btn btn-xs btn-outline-secondary btn-feedback-tag" data-tag="Good Diagrams">Good Diagrams</button>
+                  <button type="button" class="btn btn-xs btn-outline-secondary btn-feedback-tag" data-tag="Missing Calculations">Missing Calculations</button>
+                  <button type="button" class="btn btn-xs btn-outline-secondary btn-feedback-tag" data-tag="Late Submission">Late Submission</button>
+                </div>
+                <input type="hidden" id="gradingFeedbackTagsInput" value="">
+              </div>
             </div>
 
             <div class="grading-actions-grid">
@@ -1354,5 +1430,86 @@
           <button type="button" class="btn btn-primary" id="submitReevaluationDecisionBtn">Record Decision</button>
         </div>
       </div>
+    </div>
+  </div>
+
+  <!-- 14. Upload Course Resource Modal (Resources Hub) -->
+  <div class="modal-backdrop" id="uploadResourceModalBackdrop" style="display: none; z-index: 1050;">
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="uploadResourceModalTitle" style="max-width: 520px;">
+      <div class="modal-header">
+        <div class="modal-header-left">
+          <div class="modal-icon-brand">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"></path>
+              <path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"></path>
+            </svg>
+          </div>
+          <div>
+            <h3 class="modal-title" id="uploadResourceModalTitle">Upload Course Material</h3>
+            <p class="modal-subtitle">Share notes, lab manuals, syllabus, or reference links</p>
+          </div>
+        </div>
+        <button class="modal-close-icon-btn" id="closeUploadResourceModalBtn" aria-label="Close modal" type="button">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+
+      <div class="auth-alert" id="uploadResourceAlert" style="display: none;"></div>
+
+      <form id="uploadResourceForm" class="p-4" novalidate>
+        <div class="form-group mb-3">
+          <label for="resourceTargetClass" class="form-label text-sm font-medium">Class <span class="required">*</span></label>
+          <select id="resourceTargetClass" class="form-select text-sm w-full p-2 border rounded-lg" required>
+            <option value="">Select target class...</option>
+          </select>
+        </div>
+
+        <div class="form-group mb-3">
+          <label for="resourceTitleInput" class="form-label text-sm font-medium">Resource Title <span class="required">*</span></label>
+          <input type="text" id="resourceTitleInput" class="form-input text-sm w-full p-2 border rounded-lg" placeholder="e.g. Unit 2 Lab Manual — Pointers" required>
+        </div>
+
+        <div class="form-group mb-3">
+          <label for="resourceCategoryInput" class="form-label text-sm font-medium">Category</label>
+          <select id="resourceCategoryInput" class="form-select text-sm w-full p-2 border rounded-lg">
+            <option value="General">General</option>
+            <option value="Syllabus">Syllabus</option>
+            <option value="Lab Manual">Lab Manual</option>
+            <option value="Lecture Notes">Lecture Notes</option>
+            <option value="Reference">Reference</option>
+          </select>
+        </div>
+
+        <div class="form-group mb-3">
+          <label for="resourceDescInput" class="form-label text-sm font-medium">Description (Optional)</label>
+          <textarea id="resourceDescInput" class="form-textarea text-sm w-full p-2 border rounded-lg" rows="2" placeholder="Brief notes or instructions..."></textarea>
+        </div>
+
+        <!-- Document or External Link Switch -->
+        <div class="form-group mb-3">
+          <label class="form-label text-sm font-medium">Material Type</label>
+          <div class="flex gap-2 mb-2">
+            <button type="button" class="btn btn-xs btn-primary" id="btnResourceTypeFile">Upload File</button>
+            <button type="button" class="btn btn-xs btn-secondary" id="btnResourceTypeUrl">External Link</button>
+          </div>
+          <div id="resourceFileSection">
+            <input type="file" id="resourceFileInput" class="text-sm w-full p-1 border rounded-lg" accept=".pdf,.docx,.doc,.ppt,.pptx,.zip,.txt">
+          </div>
+          <div id="resourceUrlSection" style="display: none;">
+            <input type="url" id="resourceUrlInput" class="form-input text-sm w-full p-2 border rounded-lg" placeholder="https://drive.google.com/... or https://...">
+          </div>
+        </div>
+
+        <div class="modal-actions flex justify-end gap-2 mt-4 pt-3 border-t">
+          <button type="button" class="btn btn-secondary" id="btnCancelUploadResource">Cancel</button>
+          <button type="submit" class="btn btn-primary" id="btnSubmitUploadResource">
+            <span class="btn-spinner" id="uploadResourceSpinner" style="display: none;"></span>
+            <span id="uploadResourceBtnText">Upload Material</span>
+          </button>
+        </div>
+      </form>
     </div>
   </div>

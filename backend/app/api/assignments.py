@@ -34,9 +34,11 @@ from app.models.classroom import Class, ClassEnrollment, Subject
 from app.models.semester import Semester
 from app.models.user import User
 from app.models.submission import Submission
+from app.models.submission_version import SubmissionVersion, Grade, GradeReleaseEvent
 from app.models.extension import DeadlineExtension
 from app.models.correction import SubmissionHistory
 from app.services.notification_service import create_notification
+from app.services.policy_service import resolve_effective_policy
 from app.schemas.assignment import (
     AssignmentCreate,
     AssignmentUpdate,
@@ -466,6 +468,42 @@ async def create_assignment(
         late_penalty_raw = form.get("late_penalty_percent")
         late_penalty_val = float(late_penalty_raw) if late_penalty_raw and str(late_penalty_raw).strip() else 0.0
 
+        override_phys = form.get("override_require_physical_sign")
+        override_phys_val = None
+        if override_phys is not None and str(override_phys).strip() and str(override_phys).strip().lower() not in ("null", "none"):
+            override_phys_val = str(override_phys).lower() in ("true", "1", "yes")
+
+        override_block_verif = form.get("override_block_grading_until_verified")
+        override_block_verif_val = None
+        if override_block_verif is not None and str(override_block_verif).strip() and str(override_block_verif).strip().lower() not in ("null", "none"):
+            override_block_verif_val = str(override_block_verif).lower() in ("true", "1", "yes")
+
+        override_late = form.get("override_allow_late")
+        override_late_val = None
+        if override_late is not None and str(override_late).strip() and str(override_late).strip().lower() not in ("null", "none"):
+            override_late_val = str(override_late).lower() in ("true", "1", "yes")
+
+        override_grace = form.get("override_grace_period_minutes")
+        override_grace_val = None
+        if override_grace is not None and str(override_grace).strip() and str(override_grace).strip().lower() not in ("null", "none"):
+            try:
+                override_grace_val = int(override_grace)
+            except ValueError:
+                pass
+
+        override_late_pen = form.get("override_late_penalty_percent")
+        override_late_pen_val = None
+        if override_late_pen is not None and str(override_late_pen).strip() and str(override_late_pen).strip().lower() not in ("null", "none"):
+            try:
+                override_late_pen_val = float(override_late_pen)
+            except ValueError:
+                pass
+
+        override_resub = form.get("override_resubmission_policy")
+        override_resub_val = None
+        if override_resub is not None and str(override_resub).strip() and str(override_resub).strip().lower() not in ("null", "none"):
+            override_resub_val = str(override_resub).strip()
+
         db_assignment = Assignment(
             title=str(title).strip(),
             subject=resolved_subject,
@@ -482,6 +520,12 @@ async def create_assignment(
             allow_late=allow_late_val,
             late_penalty_percent=late_penalty_val,
             resubmission_policy=resub_policy_val,
+            override_require_physical_sign=override_phys_val,
+            override_block_grading_until_verified=override_block_verif_val,
+            override_allow_late=override_late_val,
+            override_grace_period_minutes=override_grace_val,
+            override_late_penalty_percent=override_late_pen_val,
+            override_resubmission_policy=override_resub_val,
             file_path=saved_file_path,
             file_name=display_name,
             file_size=file_size,
@@ -949,6 +993,55 @@ async def update_assignment(
         resub_policy_raw = form.get("resubmission_policy")
         if resub_policy_raw is not None:
             assignment.resubmission_policy = "approval_only" if str(resub_policy_raw).lower() in ("approval_only", "approval") else "until_due"
+
+        # V2 Policy Overrides
+        override_phys = form.get("override_require_physical_sign")
+        if override_phys is not None:
+            if str(override_phys).strip().lower() in ("null", "none", ""):
+                assignment.override_require_physical_sign = None
+            else:
+                assignment.override_require_physical_sign = str(override_phys).lower() in ("true", "1", "yes")
+
+        override_block_verif = form.get("override_block_grading_until_verified")
+        if override_block_verif is not None:
+            if str(override_block_verif).strip().lower() in ("null", "none", ""):
+                assignment.override_block_grading_until_verified = None
+            else:
+                assignment.override_block_grading_until_verified = str(override_block_verif).lower() in ("true", "1", "yes")
+
+        override_late = form.get("override_allow_late")
+        if override_late is not None:
+            if str(override_late).strip().lower() in ("null", "none", ""):
+                assignment.override_allow_late = None
+            else:
+                assignment.override_allow_late = str(override_late).lower() in ("true", "1", "yes")
+
+        override_grace = form.get("override_grace_period_minutes")
+        if override_grace is not None:
+            if str(override_grace).strip().lower() in ("null", "none", ""):
+                assignment.override_grace_period_minutes = None
+            else:
+                try:
+                    assignment.override_grace_period_minutes = int(override_grace)
+                except ValueError:
+                    pass
+
+        override_late_pen = form.get("override_late_penalty_percent")
+        if override_late_pen is not None:
+            if str(override_late_pen).strip().lower() in ("null", "none", ""):
+                assignment.override_late_penalty_percent = None
+            else:
+                try:
+                    assignment.override_late_penalty_percent = float(override_late_pen)
+                except ValueError:
+                    pass
+
+        override_resub = form.get("override_resubmission_policy")
+        if override_resub is not None:
+            if str(override_resub).strip().lower() in ("null", "none", ""):
+                assignment.override_resubmission_policy = None
+            else:
+                assignment.override_resubmission_policy = str(override_resub).strip()
 
         semester_id_raw = form.get("semester_id")
         if semester_id_raw is not None:
@@ -1443,6 +1536,10 @@ def serialize_submission(sub: Submission, viewer_role: str = "teacher") -> Submi
 
     assignment_max_marks = float(sub.assignment.max_marks) if (sub.assignment and sub.assignment.max_marks is not None) else 100.0
 
+    v2_sub_status = sub.submission_status or ("GRADED" if sub.status in ("graded", "released") else ("SUBMITTED" if sub.status == "submitted" else "NOT_SUBMITTED"))
+    v2_verif_status = sub.verification_status or "NOT_REQUIRED"
+    v2_grad_status = sub.grading_status or ("RELEASED" if sub.status == "released" else ("DRAFT" if sub.status == "graded" else "UNGRADED"))
+
     return SubmissionResponse(
         id=sub.id,
         assignment_id=sub.assignment_id,
@@ -1457,6 +1554,12 @@ def serialize_submission(sub: Submission, viewer_role: str = "teacher") -> Submi
         grade=float(sub.grade) if (show_grade and sub.grade is not None) else None,
         feedback=sub.feedback if show_grade else None,
         status=sub.status if show_grade else "submitted",
+        submission_status=v2_sub_status,
+        verification_status=v2_verif_status,
+        grading_status=v2_grad_status if is_teacher else ("RELEASED" if is_released else "UNGRADED"),
+        active_version_id=sub.active_version_id,
+        published_grade_id=sub.published_grade_id,
+        effective_score=float(sub.grade) if (show_grade and sub.grade is not None) else None,
         graded_at=sub.graded_at if show_grade else None,
         released_at=sub.released_at if (is_released or is_teacher) else None,
         max_marks=assignment_max_marks,
@@ -1642,6 +1745,9 @@ async def submit_assignment_work(
                     except Exception:
                         pass
 
+            eff_policy = resolve_effective_policy(db, assignment_id=assignment.id)
+            init_verif = "PENDING" if eff_policy.require_physical_sign else "NOT_REQUIRED"
+
             # Update existing submission
             existing.file_path = saved_file_path
             existing.file_name = clean_display_name
@@ -1650,6 +1756,10 @@ async def submit_assignment_work(
             existing.submitted_at = now
             existing.is_late = is_late
             existing.status = "submitted"
+            existing.submission_status = "SUBMITTED"
+            existing.verification_status = init_verif
+            existing.grading_status = "UNGRADED"
+            existing.published_grade_id = None
             existing.grade = None
             existing.feedback = None
             existing.graded_at = None
@@ -1657,6 +1767,37 @@ async def submit_assignment_work(
             existing.resubmission_allowed = False
             existing.resubmission_deadline = None
             existing.resubmission_note = None
+
+            max_v = (
+                db.query(func.max(SubmissionVersion.version_number))
+                .filter(SubmissionVersion.submission_id == existing.id)
+                .scalar()
+                or 0
+            )
+            ver_num = max(existing.attempt_number or 1, max_v + 1)
+            existing.attempt_number = ver_num
+
+            new_v = SubmissionVersion(
+                submission_id=existing.id,
+                version_number=ver_num,
+                file_path=saved_file_path,
+                file_name=clean_display_name,
+                file_size=file_size,
+                notes=existing.notes,
+                submitted_at=now,
+                original_is_late=is_late,
+                is_late=is_late,
+                snapshot_due_date=effective_deadline,
+                snapshot_require_physical_sign=eff_policy.require_physical_sign,
+                snapshot_block_grading_until_verified=eff_policy.block_grading_until_verified,
+                snapshot_allow_late=eff_policy.allow_late,
+                snapshot_grace_period_minutes=eff_policy.grace_period_minutes,
+                snapshot_late_penalty_percent=eff_policy.late_penalty_percent,
+                snapshot_resubmission_policy=eff_policy.resubmission_policy,
+            )
+            db.add(new_v)
+            db.flush()
+            existing.active_version_id = new_v.id
 
             db.commit()
             db.refresh(existing)
@@ -1671,6 +1812,9 @@ async def submit_assignment_work(
             )
             return serialize_submission(existing)
         else:
+            eff_policy = resolve_effective_policy(db, assignment_id=assignment.id)
+            init_verif = "PENDING" if eff_policy.require_physical_sign else "NOT_REQUIRED"
+
             submission = Submission(
                 assignment_id=assignment.id,
                 student_id=student.id,
@@ -1681,8 +1825,35 @@ async def submit_assignment_work(
                 submitted_at=now,
                 is_late=is_late,
                 attempt_number=1,
+                submission_status="SUBMITTED",
+                verification_status=init_verif,
+                grading_status="UNGRADED",
+                status="submitted",
             )
             db.add(submission)
+            db.flush()
+
+            v1 = SubmissionVersion(
+                submission_id=submission.id,
+                version_number=1,
+                file_path=saved_file_path,
+                file_name=clean_display_name,
+                file_size=file_size,
+                notes=submission.notes,
+                submitted_at=now,
+                original_is_late=is_late,
+                is_late=is_late,
+                snapshot_due_date=effective_deadline,
+                snapshot_require_physical_sign=eff_policy.require_physical_sign,
+                snapshot_block_grading_until_verified=eff_policy.block_grading_until_verified,
+                snapshot_allow_late=eff_policy.allow_late,
+                snapshot_grace_period_minutes=eff_policy.grace_period_minutes,
+                snapshot_late_penalty_percent=eff_policy.late_penalty_percent,
+                snapshot_resubmission_policy=eff_policy.resubmission_policy,
+            )
+            db.add(v1)
+            db.flush()
+            submission.active_version_id = v1.id
             db.commit()
             db.refresh(submission)
 
@@ -2164,8 +2335,43 @@ def grade_submission(
     submission.feedback = payload.feedback.strip() if payload.feedback else None
     if submission.status != "released":
         submission.status = "graded"
+        submission.grading_status = "DRAFT"
+    else:
+        submission.grading_status = "RELEASED"
+    submission.submission_status = "GRADED"
     submission.graded_at = datetime.now(timezone.utc)
     submission.graded_by_id = teacher.id
+
+    if submission.active_version_id:
+        g = (
+            db.query(Grade)
+            .filter(
+                Grade.submission_version_id == submission.active_version_id,
+                Grade.is_authoritative == True,
+            )
+            .first()
+        )
+        if g:
+            g.score = payload.grade
+            g.max_marks = assignment.max_marks or 100.0
+            g.feedback = submission.feedback
+            g.grader_id = teacher.id
+            g.updated_at = submission.graded_at
+        else:
+            g = Grade(
+                submission_id=submission.id,
+                submission_version_id=submission.active_version_id,
+                grader_id=teacher.id,
+                score=payload.grade,
+                max_marks=assignment.max_marks or 100.0,
+                feedback=submission.feedback,
+                is_authoritative=True,
+                graded_at=submission.graded_at,
+            )
+            db.add(g)
+            db.flush()
+        if submission.status == "released":
+            submission.published_grade_id = g.id
 
     db.commit()
     db.refresh(submission)
@@ -2220,8 +2426,31 @@ def release_single_submission_grade(
         )
 
     submission.status = "released"
+    submission.grading_status = "RELEASED"
+    submission.submission_status = "GRADED"
     if not submission.released_at:
         submission.released_at = datetime.now(timezone.utc)
+
+    if submission.active_version_id:
+        g = (
+            db.query(Grade)
+            .filter(
+                Grade.submission_version_id == submission.active_version_id,
+                Grade.is_authoritative == True,
+            )
+            .first()
+        )
+        if g:
+            submission.published_grade_id = g.id
+            rel_ev = GradeReleaseEvent(
+                submission_id=submission.id,
+                grade_id=g.id,
+                event_type="RELEASE",
+                actor_id=teacher.id,
+                channel="single_manual",
+                created_at=submission.released_at,
+            )
+            db.add(rel_ev)
 
     db.commit()
     db.refresh(submission)
@@ -2291,8 +2520,32 @@ def release_assignment_grades(
 
         for sub in submissions_to_release:
             sub.status = "released"
+            sub.grading_status = "RELEASED"
+            sub.submission_status = "GRADED"
             if not sub.released_at:
                 sub.released_at = now_utc
+
+            if sub.active_version_id:
+                g = (
+                    db.query(Grade)
+                    .filter(
+                        Grade.submission_version_id == sub.active_version_id,
+                        Grade.is_authoritative == True,
+                    )
+                    .first()
+                )
+                if g:
+                    sub.published_grade_id = g.id
+                    rel_ev = GradeReleaseEvent(
+                        submission_id=sub.id,
+                        grade_id=g.id,
+                        event_type="RELEASE",
+                        actor_id=teacher.id,
+                        channel="bulk_class",
+                        created_at=now_utc,
+                    )
+                    db.add(rel_ev)
+
             create_notification(
                 db=db,
                 user_id=sub.student_id,

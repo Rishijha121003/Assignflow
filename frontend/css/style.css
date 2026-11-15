@@ -377,6 +377,18 @@ body {
   border-color: var(--danger-border);
 }
 
+.sidebar-signout-btn.sidebar-signin-style {
+  background: var(--primary, #0f766e);
+  color: #ffffff;
+  border-color: var(--primary, #0f766e);
+}
+
+.sidebar-signout-btn.sidebar-signin-style:hover {
+  background: var(--primary-dark, #0d5f58);
+  color: #ffffff;
+  border-color: var(--primary-dark, #0d5f58);
+}
+
 /* Main Wrapper - Offset by left sidebar on desktop */
 .main-wrapper {
   flex: 1;

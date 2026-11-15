@@ -254,6 +254,49 @@
       </div>
     </div>
 
+    <!-- Row 9: V2 Policy Overrides -->
+    <div class="form-row-2col policy-cards-row" style="margin-top: 1rem;">
+      <!-- Physical Verification Policy Card -->
+      <div class="policy-card">
+        <div class="policy-card-header">
+          <span class="policy-card-title">Physical Lab Verification</span>
+          <span class="policy-info-icon" title="Require physical notebook verification before grades can be published">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg>
+          </span>
+        </div>
+        <div class="policy-options">
+          <label class="policy-radio-label">
+            <input type="checkbox" id="drawerRequireSignToggle" name="overrideRequirePhysicalSign" value="true">
+            <span class="policy-radio-custom" style="border-radius: 4px;"></span>
+            <div class="policy-radio-text-group">
+              <span class="policy-radio-text">Require Physical Sign-off</span>
+              <span class="policy-radio-hint">Teacher must sign physical lab book before grade release</span>
+            </div>
+          </label>
+        </div>
+      </div>
+
+      <!-- Public Leaderboard Card -->
+      <div class="policy-card">
+        <div class="policy-card-header">
+          <span class="policy-card-title">Public Leaderboard</span>
+          <span class="policy-info-icon" title="Enable public top-10 leaderboard for this assignment">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg>
+          </span>
+        </div>
+        <div class="policy-options">
+          <label class="policy-radio-label">
+            <input type="checkbox" id="drawerLeaderboardToggle" name="overrideShowPublicLeaderboard" value="true">
+            <span class="policy-radio-custom" style="border-radius: 4px;"></span>
+            <div class="policy-radio-text-group">
+              <span class="policy-radio-text">Show Public Leaderboard</span>
+              <span class="policy-radio-hint">Display Top-10 rankings to students after grades release</span>
+            </div>
+          </label>
+        </div>
+      </div>
+    </div>
+
     <!-- Footer Actions -->
     <div class="drawer-actions">
       <button type="button" class="btn btn-secondary" id="drawerExtensionsBtn" style="display: none;" title="Manage student deadline extensions">Extensions</button>

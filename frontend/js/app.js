@@ -47,6 +47,40 @@ const API_ENDPOINTS = {
     finalize: (classId, subject) => `${API_BASE}/api/classes/${classId}/subjects/${encodeURIComponent(subject)}/finalize`,
     finalized: (classId, subject) => `${API_BASE}/api/classes/${classId}/subjects/${encodeURIComponent(subject)}/finalized`,
   },
+  policies: {
+    classPolicy: (classId) => `${API_BASE}/api/classes/${classId}/policy`,
+    assignmentPolicy: (assignmentId) => `${API_BASE}/api/assignments/${assignmentId}/policy`,
+  },
+  resources: {
+    classResources: (classId, category) => `${API_BASE}/api/classes/${classId}/resources${category ? `?category=${encodeURIComponent(category)}` : ""}`,
+    upload: (classId) => `${API_BASE}/api/classes/${classId}/resources`,
+    download: (resourceId) => `${API_BASE}/api/resources/${resourceId}/download`,
+    delete: (resourceId) => `${API_BASE}/api/resources/${resourceId}`,
+  },
+  verification: {
+    grid: (classId, assignmentId, status) => {
+      let u = `${API_BASE}/api/classes/${classId}/quick-sign-grid?`;
+      const p = [];
+      if (assignmentId) p.push(`assignment_id=${encodeURIComponent(assignmentId)}`);
+      if (status) p.push(`status_filter=${encodeURIComponent(status)}`);
+      return u + p.join("&");
+    },
+    verify: (subId) => `${API_BASE}/api/submissions/${subId}/verify`,
+    revoke: (subId) => `${API_BASE}/api/submissions/${subId}/verify/revoke`,
+    bulkVerify: `${API_BASE}/api/submissions/verify-bulk`,
+    history: (subId) => `${API_BASE}/api/submissions/${subId}/verification-history`,
+  },
+  gradingV2: {
+    evaluate: (subId) => `${API_BASE}/api/submissions/${subId}/grade`,
+    releaseBulk: (assignmentId) => `${API_BASE}/api/assignments/${assignmentId}/release-grades-v2`,
+    revoke: (subId) => `${API_BASE}/api/submissions/${subId}/revoke-grade`,
+    gradebookExport: (classId) => `${API_BASE}/api/classes/${classId}/gradebook/export`,
+  },
+  submissionsV2: {
+    uploadPhotos: `${API_BASE}/api/submissions/upload-photos`,
+    versions: (subId) => `${API_BASE}/api/submissions/${subId}/versions`,
+    downloadVersion: (versionId) => `${API_BASE}/api/submissions/versions/${versionId}/download`,
+  },
 };
 
 // Application State
@@ -74,6 +108,7 @@ const state = {
   deletePendingId: null,
   currentSubmittingAssignment: null,
   authMode: "signin",
+  redirectAfterLogin: null,
   activeView: "dashboard",
   authEpoch: 0,
   activeAbortController: null,
@@ -87,7 +122,15 @@ const state = {
   pendingSingleReleaseSubId: null,
   isGradingSaving: false,
   selectedSubmissionIds: new Set(),
+  quickSignSelectedSubIds: new Set(),
+  quickSignGridData: [],
+  activeResourceCategory: "",
+  resourcesData: [],
+  selectedSubmissionPhotos: [],
+  submissionUploadMode: "file",
+  selectedFeedbackTags: new Set(),
 };
+window.state = state;
 
 let currentAnalyticsClassId = null;
 let currentAnalyticsSubject = "";
@@ -122,6 +165,8 @@ const elements = {
   sidebarUserName: document.getElementById("sidebarUserName"),
   sidebarUserRole: document.getElementById("sidebarUserRole"),
   sidebarSignOutBtn: document.getElementById("sidebarSignOutBtn"),
+  sidebarSignOutText: document.getElementById("sidebarSignOutText"),
+  sidebarSignOutIcon: document.getElementById("sidebarSignOutIcon"),
   navDashboard: document.getElementById("navDashboard"),
   navAssignments: document.getElementById("navAssignments"),
   navClasses: document.getElementById("navClasses"),
@@ -261,6 +306,7 @@ const elements = {
   // Dashboard Specific Elements
   dashGreeting: document.getElementById("dashGreeting"),
   dashUserName: document.getElementById("dashUserName"),
+  dashboardFeedbackWrap: document.getElementById("dashboardFeedbackWrap"),
   dashRolePill: document.getElementById("dashRolePill"),
   dashRolePillText: document.getElementById("dashRolePillText"),
   dashSubtitle: document.getElementById("dashSubtitle"),
@@ -501,6 +547,7 @@ const elements = {
   submitWorkBtnText: document.getElementById("submitWorkBtnText"),
 
   viewSubmissionModalBackdrop: document.getElementById("viewSubmissionModalBackdrop"),
+  viewSubmissionModalSubtitle: document.getElementById("viewSubmissionModalSubtitle"),
   closeViewSubmissionModalBtn: document.getElementById("closeViewSubmissionModalBtn"),
   viewSubResultsCard: document.getElementById("viewSubResultsCard"),
   viewSubScoreVal: document.getElementById("viewSubScoreVal"),
@@ -631,6 +678,76 @@ const elements = {
   submissionPreviewFallbackMeta: document.getElementById("submissionPreviewFallbackMeta"),
   submissionPreviewFallbackDownloadBtn: document.getElementById("submissionPreviewFallbackDownloadBtn"),
 
+  // Quick Sign Grid Elements
+  quickSignView: document.getElementById("quick-signView"),
+  quickSignClassFilter: document.getElementById("quickSignClassFilter"),
+  quickSignAssignmentFilter: document.getElementById("quickSignAssignmentFilter"),
+  quickSignStatusFilter: document.getElementById("quickSignStatusFilter"),
+  quickSignSearchInput: document.getElementById("quickSignSearchInput"),
+  quickSignTable: document.getElementById("quickSignTable"),
+  quickSignTableBody: document.getElementById("quickSignTableBody"),
+  selectAllQuickSignCheckbox: document.getElementById("selectAllQuickSignCheckbox"),
+  btnBulkVerifySelected: document.getElementById("btnBulkVerifySelected"),
+  bulkVerifyBtnText: document.getElementById("bulkVerifyBtnText"),
+  btnExportGradebookCsv: document.getElementById("btnExportGradebookCsv"),
+
+  // Resources Hub Elements
+  resourcesView: document.getElementById("resourcesView"),
+  resourceClassFilter: document.getElementById("resourceClassFilter"),
+  resourceSearchInput: document.getElementById("resourceSearchInput"),
+  resourceCategoryTabs: document.getElementById("resourceCategoryTabs"),
+  resourcesListContainer: document.getElementById("resourcesListContainer"),
+  btnOpenUploadResourceModal: document.getElementById("btnOpenUploadResourceModal"),
+
+  // Upload Resource Modal
+  uploadResourceModalBackdrop: document.getElementById("uploadResourceModalBackdrop"),
+  closeUploadResourceModalBtn: document.getElementById("closeUploadResourceModalBtn"),
+  uploadResourceAlert: document.getElementById("uploadResourceAlert"),
+  uploadResourceForm: document.getElementById("uploadResourceForm"),
+  resourceTargetClass: document.getElementById("resourceTargetClass"),
+  resourceTitleInput: document.getElementById("resourceTitleInput"),
+  resourceCategoryInput: document.getElementById("resourceCategoryInput"),
+  resourceDescInput: document.getElementById("resourceDescInput"),
+  btnResourceTypeFile: document.getElementById("btnResourceTypeFile"),
+  btnResourceTypeUrl: document.getElementById("btnResourceTypeUrl"),
+  resourceFileSection: document.getElementById("resourceFileSection"),
+  resourceUrlSection: document.getElementById("resourceUrlSection"),
+  resourceFileInput: document.getElementById("resourceFileInput"),
+  resourceUrlInput: document.getElementById("resourceUrlInput"),
+  btnCancelUploadResource: document.getElementById("btnCancelUploadResource"),
+  btnSubmitUploadResource: document.getElementById("btnSubmitUploadResource"),
+  uploadResourceSpinner: document.getElementById("uploadResourceSpinner"),
+  uploadResourceBtnText: document.getElementById("uploadResourceBtnText"),
+
+  // Multi-Photo Upload Elements
+  btnSubmitModeFile: document.getElementById("btnSubmitModeFile"),
+  btnSubmitModePhotos: document.getElementById("btnSubmitModePhotos"),
+  documentUploadGroup: document.getElementById("documentUploadGroup"),
+  photosUploadGroup: document.getElementById("photosUploadGroup"),
+  submissionPhotosDropzone: document.getElementById("submissionPhotosDropzone"),
+  submissionPhotosInput: document.getElementById("submissionPhotosInput"),
+  submissionPhotosDropzoneContent: document.getElementById("submissionPhotosDropzoneContent"),
+  selectedPhotosContainer: document.getElementById("selectedPhotosContainer"),
+  selectedPhotosList: document.getElementById("selectedPhotosList"),
+  photosCountLabel: document.getElementById("photosCountLabel"),
+  btnClearPhotos: document.getElementById("btnClearPhotos"),
+  submissionPhotosError: document.getElementById("submissionPhotosError"),
+
+  // SpeedGrader V2 Enhancements
+  speedGraderVersionSelect: document.getElementById("speedGraderVersionSelect"),
+  gradingVerificationBanner: document.getElementById("gradingVerificationBanner"),
+  gradingVerificationStatusText: document.getElementById("gradingVerificationStatusText"),
+  btnSpeedGraderVerifyNow: document.getElementById("btnSpeedGraderVerifyNow"),
+  speedGraderTagsList: document.getElementById("speedGraderTagsList"),
+  gradingFeedbackTagsInput: document.getElementById("gradingFeedbackTagsInput"),
+
+  // Drawer V2 Policy Toggles
+  drawerRequireSignToggle: document.getElementById("drawerRequireSignToggle"),
+  drawerLeaderboardToggle: document.getElementById("drawerLeaderboardToggle"),
+  drawerLateAllowedToggle: document.getElementById("drawerLateAllowedToggle"),
+  drawerResubmitToggle: document.getElementById("drawerResubmitToggle"),
+  drawerMaxAttemptsInput: document.getElementById("drawerMaxAttemptsInput"),
+
   // Toasts
   toastContainer: document.getElementById("toastContainer"),
 };
@@ -676,10 +793,23 @@ function setupEventListeners() {
     });
   });
 
-  // Sidebar Sign Out button
+  // Sidebar Sign Out / Sign In button
   if (elements.sidebarSignOutBtn) {
     elements.sidebarSignOutBtn.addEventListener("click", () => {
-      handleLogout();
+      if (state.currentUser) {
+        handleLogout();
+      } else {
+        openAuthModal("signin");
+      }
+    });
+  }
+
+  // Sidebar profile widget click (quick sign-in for guests)
+  if (elements.sidebarProfileWidget) {
+    elements.sidebarProfileWidget.addEventListener("click", () => {
+      if (!state.currentUser) {
+        openAuthModal("signin");
+      }
     });
   }
 
@@ -707,7 +837,9 @@ function setupEventListeners() {
   // Dashboard Hero CTA Button
   if (elements.dashHeroCtaBtn) {
     elements.dashHeroCtaBtn.addEventListener("click", () => {
-      if (state.currentUser && state.currentUser.role === "teacher") {
+      if (!state.currentUser) {
+        openAuthModal("signin");
+      } else if (state.currentUser.role === "teacher") {
         openDrawer();
       } else {
         openClassesModal();
@@ -970,7 +1102,7 @@ function setupEventListeners() {
         const res = await fetch(`${API_ENDPOINTS.notifications}/read-all`, {
           method: "PUT",
           credentials: "same-origin",
-          headers: { Accept: "application/json" },
+          headers: getAuthHeaders(),
         });
         if (res.ok) {
           await fetchNotifications();
@@ -1682,6 +1814,95 @@ function setupEventListeners() {
       }
     }
   });
+
+  // Quick Sign Grid Listeners
+  if (elements.quickSignClassFilter) {
+    elements.quickSignClassFilter.addEventListener("change", handleQuickSignClassChange);
+  }
+  if (elements.quickSignAssignmentFilter) {
+    elements.quickSignAssignmentFilter.addEventListener("change", fetchQuickSignGrid);
+  }
+  if (elements.quickSignStatusFilter) {
+    elements.quickSignStatusFilter.addEventListener("change", fetchQuickSignGrid);
+  }
+  if (elements.quickSignSearchInput) {
+    let searchTimeout = null;
+    elements.quickSignSearchInput.addEventListener("input", () => {
+      clearTimeout(searchTimeout);
+      searchTimeout = setTimeout(fetchQuickSignGrid, 300);
+    });
+  }
+  if (elements.selectAllQuickSignCheckbox) {
+    elements.selectAllQuickSignCheckbox.addEventListener("change", (e) => {
+      const isChecked = e.target.checked;
+      document.querySelectorAll(".quick-sign-row-checkbox:not(:disabled)").forEach((cb) => {
+        cb.checked = isChecked;
+        const subId = parseInt(cb.dataset.subId, 10);
+        if (isChecked) {
+          state.quickSignSelectedSubIds.add(subId);
+        } else {
+          state.quickSignSelectedSubIds.delete(subId);
+        }
+      });
+      updateQuickSignBulkButton();
+    });
+  }
+  if (elements.btnBulkVerifySelected) {
+    elements.btnBulkVerifySelected.addEventListener("click", handleBulkVerifySelected);
+  }
+  if (elements.btnExportGradebookCsv) {
+    elements.btnExportGradebookCsv.addEventListener("click", handleExportGradebookCsv);
+  }
+
+  // Resources Hub Listeners
+  if (elements.resourceClassFilter) {
+    elements.resourceClassFilter.addEventListener("change", fetchResourcesForCurrentClass);
+  }
+  if (elements.resourceSearchInput) {
+    elements.resourceSearchInput.addEventListener("input", renderFilteredResources);
+  }
+  if (elements.resourceCategoryTabs) {
+    elements.resourceCategoryTabs.querySelectorAll("button").forEach((btn) => {
+      btn.addEventListener("click", () => handleResourceCategoryTabClick(btn));
+    });
+  }
+  if (elements.btnOpenUploadResourceModal) {
+    elements.btnOpenUploadResourceModal.addEventListener("click", openUploadResourceModal);
+  }
+  if (elements.closeUploadResourceModalBtn) {
+    elements.closeUploadResourceModalBtn.addEventListener("click", closeUploadResourceModal);
+  }
+  if (elements.btnCancelUploadResource) {
+    elements.btnCancelUploadResource.addEventListener("click", closeUploadResourceModal);
+  }
+  if (elements.uploadResourceModalBackdrop) {
+    elements.uploadResourceModalBackdrop.addEventListener("click", (e) => {
+      if (e.target === elements.uploadResourceModalBackdrop) closeUploadResourceModal();
+    });
+  }
+  if (elements.btnResourceTypeFile) {
+    elements.btnResourceTypeFile.addEventListener("click", () => switchResourceType("file"));
+  }
+  if (elements.btnResourceTypeUrl) {
+    elements.btnResourceTypeUrl.addEventListener("click", () => switchResourceType("url"));
+  }
+  if (elements.uploadResourceForm) {
+    elements.uploadResourceForm.addEventListener("submit", handleUploadResourceSubmit);
+  }
+
+  // Multi-Photo Upload Listeners
+  if (elements.btnSubmitModeFile) {
+    elements.btnSubmitModeFile.addEventListener("click", () => switchSubmitMode("file"));
+  }
+  if (elements.btnSubmitModePhotos) {
+    elements.btnSubmitModePhotos.addEventListener("click", () => switchSubmitMode("photos"));
+  }
+  if (elements.submissionPhotosInput) {
+    elements.submissionPhotosInput.addEventListener("change", handlePhotosSelected);
+  }
+  if (elements.btnClearPhotos) {
+    elements.btnClearPhotos.addEventListener("click", clearSelectedPhotos);
+  }
 }
 
 // ==========================================================================
@@ -1696,7 +1917,7 @@ async function fetchNotifications() {
     const res = await fetch(API_ENDPOINTS.notifications, {
       method: "GET",
       credentials: "same-origin",
-      headers: { Accept: "application/json" },
+      headers: getAuthHeaders(),
       signal: state.activeAbortController?.signal,
     });
     if (epoch !== state.authEpoch || state.currentUser?.id !== user?.id) return;
@@ -1771,7 +1992,7 @@ async function openExtensionsModal(asgnId) {
       try {
         const res = await fetch(`${API_ENDPOINTS.classes}/${asgn.class_id}/students`, {
           credentials: "same-origin",
-          headers: { Accept: "application/json" }
+          headers: getAuthHeaders()
         });
         if (res.ok) {
           const students = await res.json();
@@ -1796,7 +2017,7 @@ async function loadExistingExtensions(asgnId) {
   try {
     const res = await fetch(API_ENDPOINTS.workflow.extensions(asgnId), {
       credentials: "same-origin",
-      headers: { Accept: "application/json" }
+      headers: getAuthHeaders()
     });
     if (res.ok) {
       const exts = await res.json();
@@ -1997,7 +2218,7 @@ async function openGradeCorrectionModal(sub) {
     try {
       const res = await fetch(API_ENDPOINTS.workflow.gradeCorrections(sub.id), {
         credentials: "same-origin",
-        headers: { Accept: "application/json" }
+        headers: getAuthHeaders()
       });
       if (res.ok) {
         const list = await res.json();
@@ -2113,7 +2334,7 @@ async function openSubmissionHistoryModal(sub) {
   try {
     const res = await fetch(API_ENDPOINTS.workflow.submissionHistory(sub.id), {
       credentials: "same-origin",
-      headers: { Accept: "application/json" }
+      headers: getAuthHeaders()
     });
     if (!res.ok) {
       container.innerHTML = `<p style="color: var(--danger); padding: 1rem;">Failed to load attempt history (${res.status}).</p>`;
@@ -2327,7 +2548,7 @@ async function toggleLeaderboard() {
     try {
       const res = await fetch(API_ENDPOINTS.analytics.leaderboard(currentAnalyticsClassId, currentAnalyticsSubject), {
         credentials: "same-origin",
-        headers: { Accept: "application/json" }
+        headers: getAuthHeaders()
       });
       if (res.ok) {
         const resData = await res.json();
@@ -2505,6 +2726,23 @@ async function handleFormSubmit(e) {
   const resubPolicyVal = resubPolicyRadio ? resubPolicyRadio.value : "approval_only";
   formData.append("resubmission_policy", resubPolicyVal);
 
+  // V2 Policy Overrides
+  if (elements.drawerRequireSignToggle) {
+    formData.append("override_require_physical_sign", elements.drawerRequireSignToggle.checked ? "true" : "false");
+  }
+  if (elements.drawerLeaderboardToggle) {
+    formData.append("override_show_public_leaderboard", elements.drawerLeaderboardToggle.checked ? "true" : "false");
+  }
+  if (elements.drawerLateAllowedToggle) {
+    formData.append("override_allow_late", elements.drawerLateAllowedToggle.checked ? "true" : "false");
+  }
+  if (elements.drawerResubmitToggle) {
+    formData.append("override_allow_resubmissions", elements.drawerResubmitToggle.checked ? "true" : "false");
+  }
+  if (elements.drawerMaxAttemptsInput && elements.drawerMaxAttemptsInput.value.trim()) {
+    formData.append("override_max_submissions", elements.drawerMaxAttemptsInput.value.trim());
+  }
+
   // Link to Class
   const classVal = elements.formClass ? elements.formClass.value : "";
   let selectedClass = null;
@@ -2636,7 +2874,7 @@ async function handleConfirmDelete() {
     const response = await fetch(`${API_ENDPOINTS.assignments}/${id}`, {
       method: "DELETE",
       credentials: "same-origin",
-      headers: { Accept: "application/json" },
+      headers: getAuthHeaders(),
       signal: state.activeAbortController?.signal,
     });
     if (epoch !== state.authEpoch) return;
@@ -2926,7 +3164,11 @@ function renderTable(assignments) {
 
     const effectiveStatus = getEffectiveStatus(assignment);
     const formattedDate = formatDisplayDate(assignment.due_date);
-    const mySub = isStudent ? state.mySubmissions[assignment.id] : null;
+    const mySub = isStudent
+      ? ((state.mySubmissions && (state.mySubmissions[assignment.id] || state.mySubmissions[String(assignment.id)]))
+         || (Array.isArray(state.submissionsData) && state.submissionsData.find((s) => s.assignment_id === assignment.id || s.assignment_id === String(assignment.id)))
+         || null)
+      : null;
 
     // Class pill badge
     const classBadge = assignment.class_name
@@ -3196,7 +3438,7 @@ async function loadClassSubjects(classId, preselectedSubjectName = null, presele
     const res = await fetch(`${API_ENDPOINTS.classes}/${classId}/subjects`, {
       method: "GET",
       credentials: "same-origin",
-      headers: { Accept: "application/json" },
+      headers: getAuthHeaders(),
       signal: state.activeAbortController?.signal,
     });
     if (epoch !== state.authEpoch) return;
@@ -3442,6 +3684,23 @@ function openDrawer(assignmentToEdit = null, context = null) {
     const resubRadio = elements.assignmentForm.querySelector(`input[name="resubmissionPolicy"][value="${resubVal}"]`);
     if (resubRadio) resubRadio.checked = true;
 
+    // V2 Policy Overrides
+    if (elements.drawerRequireSignToggle) {
+      elements.drawerRequireSignToggle.checked = Boolean(assignmentToEdit.override_require_physical_sign);
+    }
+    if (elements.drawerLeaderboardToggle) {
+      elements.drawerLeaderboardToggle.checked = Boolean(assignmentToEdit.override_show_public_leaderboard);
+    }
+    if (elements.drawerLateAllowedToggle) {
+      elements.drawerLateAllowedToggle.checked = assignmentToEdit.override_allow_late !== false;
+    }
+    if (elements.drawerResubmitToggle) {
+      elements.drawerResubmitToggle.checked = Boolean(assignmentToEdit.override_allow_resubmissions);
+    }
+    if (elements.drawerMaxAttemptsInput) {
+      elements.drawerMaxAttemptsInput.value = assignmentToEdit.override_max_submissions != null ? String(assignmentToEdit.override_max_submissions) : "";
+    }
+
     // Check existing submissions: lock class & subject if submissions exist
     const subCount = assignmentToEdit.submission_count || 0;
     if (subCount > 0) {
@@ -3499,6 +3758,13 @@ function openDrawer(assignmentToEdit = null, context = null) {
     if (defLate) defLate.checked = true;
     const defResub = elements.assignmentForm.querySelector('input[name="resubmissionPolicy"][value="approval_only"]');
     if (defResub) defResub.checked = true;
+
+    // V2 Policy Overrides default
+    if (elements.drawerRequireSignToggle) elements.drawerRequireSignToggle.checked = false;
+    if (elements.drawerLeaderboardToggle) elements.drawerLeaderboardToggle.checked = false;
+    if (elements.drawerLateAllowedToggle) elements.drawerLateAllowedToggle.checked = true;
+    if (elements.drawerResubmitToggle) elements.drawerResubmitToggle.checked = false;
+    if (elements.drawerMaxAttemptsInput) elements.drawerMaxAttemptsInput.value = "";
 
     // If context was not explicitly passed, infer it if user is currently inside a semester subject view
     if (!context && state.activeSubjectId && (state.activeView === "classes" || state.currentView === "classes")) {
@@ -3990,8 +4256,8 @@ function canUserAccessRoute(user, route) {
   }
 
   const rolePermissions = {
-    teacher: ["dashboard", "semesters", "assignments", "classes", "submissions", "reports", "calendar", "analytics", "settings", "privacy", "terms"],
-    student: ["dashboard", "assignments", "classes", "submissions", "calendar", "analytics", "settings", "privacy", "terms"],
+    teacher: ["dashboard", "semesters", "assignments", "classes", "submissions", "reports", "calendar", "analytics", "settings", "privacy", "terms", "quick-sign", "resources"],
+    student: ["dashboard", "assignments", "classes", "submissions", "calendar", "analytics", "settings", "privacy", "terms", "resources"],
   };
 
   const allowedRoutes = rolePermissions[user.role] || ["dashboard"];
@@ -4158,10 +4424,11 @@ async function applyAuthenticatedUserSession(user, preferredRoute = null) {
   state.currentUser = user;
   updateUserUI(user);
 
-  // Fetch initial classes and notifications
+  // Fetch initial classes, notifications, and semesters
   await Promise.allSettled([
     fetchClasses(),
     fetchNotifications(),
+    user.role === "teacher" ? fetchSemesters() : Promise.resolve(),
   ]);
 
   // Ensure session has not changed during async fetch
@@ -4216,6 +4483,14 @@ function getAuthHeaders(extraHeaders = {}) {
  * Checks existing session against GET /api/auth/me
  */
 async function checkCurrentUser() {
+  const token = getAuthToken();
+
+  // Show authenticating state while validating existing token or HttpOnly cookie
+  if (elements.sidebarUserName) elements.sidebarUserName.textContent = "Authenticating...";
+  if (elements.sidebarUserRole) elements.sidebarUserRole.textContent = "Please wait";
+
+  const rawRoute = (window.location.hash || "").replace(/^#\/?/, "") || (window.location.pathname || "").replace(/^\//, "");
+
   const epoch = ++state.authEpoch;
   try {
     const res = await fetch(API_ENDPOINTS.authMe, {
@@ -4231,7 +4506,6 @@ async function checkCurrentUser() {
       state.currentUser = user;
       updateUserUI(user);
       await Promise.all([fetchClasses(), fetchSemesters()]);
-      const rawRoute = (window.location.hash || "").replace(/^#\/?/, "");
       const subjectMatch = rawRoute.match(/^(?:classes|subjects)\/(\d+)/i);
       if (subjectMatch) {
         viewSubjectDetail(parseInt(subjectMatch[1], 10));
@@ -4243,23 +4517,28 @@ async function checkCurrentUser() {
       setAuthToken(null);
       state.currentUser = null;
       updateUserUI(null);
-      const rawRoute = (window.location.hash || "").replace(/^#\/?/, "") || (window.location.pathname || "").replace(/^\//, "");
+      if (rawRoute && !["dashboard", "", "#"].includes(rawRoute.toLowerCase()) && !["privacy", "terms"].includes(rawRoute.toLowerCase())) {
+        state.redirectAfterLogin = rawRoute;
+      }
       if (["privacy", "terms"].includes(rawRoute.toLowerCase())) {
         navigateToView(rawRoute.toLowerCase(), false);
       } else {
-        openAuthModal("signin");
+        openAuthModal("signin", rawRoute && !["dashboard", ""].includes(rawRoute) ? "Please sign in to access your classes and assignments." : null);
+        navigateToView("dashboard", false);
       }
     }
   } catch (err) {
     console.error("Auth check failed:", err);
-    setAuthToken(null);
     state.currentUser = null;
     updateUserUI(null);
-    const rawRoute = (window.location.hash || "").replace(/^#\/?/, "") || (window.location.pathname || "").replace(/^\//, "");
+    if (rawRoute && !["dashboard", "", "#"].includes(rawRoute.toLowerCase()) && !["privacy", "terms"].includes(rawRoute.toLowerCase())) {
+      state.redirectAfterLogin = rawRoute;
+    }
     if (["privacy", "terms"].includes(rawRoute.toLowerCase())) {
       navigateToView(rawRoute.toLowerCase(), false);
     } else {
       openAuthModal("signin");
+      navigateToView("dashboard", false);
     }
   }
 }
@@ -4292,6 +4571,18 @@ function updateUserUI(user) {
     if (elements.sidebarAvatar) elements.sidebarAvatar.textContent = initial;
     if (elements.sidebarUserName) elements.sidebarUserName.textContent = user.full_name;
     if (elements.sidebarUserRole) elements.sidebarUserRole.textContent = roleCapitalized;
+
+    // Sidebar Sign Out button configuration
+    if (elements.sidebarSignOutBtn) {
+      elements.sidebarSignOutBtn.title = "Sign out of AssignFlow";
+      elements.sidebarSignOutBtn.classList.remove("sidebar-signin-style");
+    }
+    const signOutTextEl = document.getElementById("sidebarSignOutText") || elements.sidebarSignOutText;
+    if (signOutTextEl) signOutTextEl.textContent = "Sign Out";
+    const signOutIconEl = document.getElementById("sidebarSignOutIcon") || elements.sidebarSignOutIcon;
+    if (signOutIconEl) {
+      signOutIconEl.innerHTML = '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path><polyline points="16 17 21 12 16 7"></polyline><line x1="21" y1="12" x2="9" y2="12"></line>';
+    }
 
     // Sidebar navigation titles & global search placeholder
     if (user.role === "teacher") {
@@ -4352,6 +4643,18 @@ function updateUserUI(user) {
     if (elements.sidebarAvatar) elements.sidebarAvatar.textContent = "?";
     if (elements.sidebarUserName) elements.sidebarUserName.textContent = "Guest";
     if (elements.sidebarUserRole) elements.sidebarUserRole.textContent = "Not signed in";
+
+    // Sidebar Sign In button configuration for guest
+    if (elements.sidebarSignOutBtn) {
+      elements.sidebarSignOutBtn.title = "Sign in to AssignFlow";
+      elements.sidebarSignOutBtn.classList.add("sidebar-signin-style");
+    }
+    const signOutTextEl = document.getElementById("sidebarSignOutText") || elements.sidebarSignOutText;
+    if (signOutTextEl) signOutTextEl.textContent = "Sign In";
+    const signOutIconEl = document.getElementById("sidebarSignOutIcon") || elements.sidebarSignOutIcon;
+    if (signOutIconEl) {
+      signOutIconEl.innerHTML = '<path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"></path><polyline points="10 17 15 12 10 7"></polyline><line x1="15" y1="12" x2="3" y2="12"></line>';
+    }
 
     if (elements.openCreateDrawerBtn) elements.openCreateDrawerBtn.style.display = "none";
     if (elements.mobileFabBtn) elements.mobileFabBtn.style.display = "none";
@@ -4426,6 +4729,8 @@ const SUPPORTED_VIEWS = [
   "settings",
   "privacy",
   "terms",
+  "quick-sign",
+  "resources",
 ];
 
 /**
@@ -4581,6 +4886,10 @@ function navigateToView(viewName, updateHash = true) {
     loadAnalyticsPageView();
   } else if (targetView === "settings") {
     loadSettingsPageView();
+  } else if (targetView === "quick-sign") {
+    loadQuickSignPageView();
+  } else if (targetView === "resources") {
+    loadResourcesPageView();
   }
 }
 
@@ -5071,7 +5380,7 @@ async function loadSubmissionsPageView() {
     const res = await fetch(API_ENDPOINTS.submissions, {
       method: "GET",
       credentials: "same-origin",
-      headers: { Accept: "application/json" },
+      headers: getAuthHeaders(),
       signal: state.activeAbortController?.signal,
     });
     if (epoch !== state.authEpoch) return;
@@ -5895,7 +6204,7 @@ async function populateAnalyticsSubjectSelect(classId) {
     const res = await fetch(`${API_ENDPOINTS.classes}/${classId}/subjects`, {
       method: "GET",
       credentials: "same-origin",
-      headers: { Accept: "application/json" },
+      headers: getAuthHeaders(),
       signal: state.activeAbortController?.signal,
     });
     if (epoch !== state.authEpoch) return;
@@ -5999,7 +6308,7 @@ async function refreshAnalyticsData() {
     const overviewRes = await fetch(overviewUrl, {
       method: "GET",
       credentials: "same-origin",
-      headers: { Accept: "application/json" },
+      headers: getAuthHeaders(),
       signal: state.activeAbortController?.signal,
     });
     if (epoch !== state.authEpoch) return;
@@ -6027,7 +6336,7 @@ async function refreshAnalyticsData() {
         const alertsRes = await fetch(alertsUrl, {
           method: "GET",
           credentials: "same-origin",
-          headers: { Accept: "application/json" },
+          headers: getAuthHeaders(),
           signal: state.activeAbortController?.signal,
         });
         if (epoch === state.authEpoch && alertsRes.ok) {
@@ -6052,7 +6361,7 @@ async function refreshAnalyticsData() {
         const feedbackRes = await fetch(feedbackUrl, {
           method: "GET",
           credentials: "same-origin",
-          headers: { Accept: "application/json" },
+          headers: getAuthHeaders(),
           signal: state.activeAbortController?.signal,
         });
         if (epoch === state.authEpoch) {
@@ -6074,7 +6383,7 @@ async function refreshAnalyticsData() {
       const rankingsRes = await fetch(rankingsUrl, {
         method: "GET",
         credentials: "same-origin",
-        headers: { Accept: "application/json" },
+        headers: getAuthHeaders(),
         signal: state.activeAbortController?.signal,
       });
       if (epoch !== state.authEpoch) return;
@@ -6301,7 +6610,7 @@ async function fetchNotificationPreferences() {
     const res = await fetch(`${API_ENDPOINTS.notifications}/preferences`, {
       method: "GET",
       credentials: "same-origin",
-      headers: { Accept: "application/json" },
+      headers: getAuthHeaders(),
       signal: state.activeAbortController?.signal,
     });
     if (!res.ok) return;
@@ -6445,11 +6754,235 @@ function changeActiveSemester(semesterId) {
 }
 
 /**
+ * Dashboard Feedback Helpers (Loading, Error & Retry, Guest Preview)
+ */
+function showDashboardLoading() {
+  if (elements.dashboardFeedbackWrap) {
+    elements.dashboardFeedbackWrap.style.display = "block";
+    elements.dashboardFeedbackWrap.innerHTML = `
+      <div class="dash-loading-card" style="display: flex; align-items: center; justify-content: center; gap: 0.75rem; padding: 1.5rem; background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: 10px; margin-bottom: 1.5rem;">
+        <span class="btn-spinner" style="display: inline-block; width: 18px; height: 18px; border: 2px solid var(--border-subtle); border-top-color: var(--primary); border-radius: 50%; animation: spin 0.75s linear infinite;"></span>
+        <span style="font-size: 0.875rem; color: var(--text-secondary); font-weight: 500;">Loading dashboard data...</span>
+      </div>
+    `;
+  }
+}
+
+function hideDashboardFeedback() {
+  if (elements.dashboardFeedbackWrap) {
+    elements.dashboardFeedbackWrap.style.display = "none";
+    elements.dashboardFeedbackWrap.innerHTML = "";
+  }
+}
+
+function showDashboardError(msg) {
+  if (elements.dashboardFeedbackWrap) {
+    elements.dashboardFeedbackWrap.style.display = "block";
+    elements.dashboardFeedbackWrap.innerHTML = `
+      <div class="dash-error-card" style="background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: 12px; padding: 2rem; text-align: center; margin-bottom: 1.5rem;">
+        <div style="width: 44px; height: 44px; margin: 0 auto 0.75rem; border-radius: 50%; background: rgba(180, 35, 24, 0.1); color: var(--danger, #b42318); display: flex; align-items: center; justify-content: center;">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
+        </div>
+        <h3 style="font-size: 1.05rem; font-weight: 600; color: var(--text-main); margin-bottom: 0.35rem;">Unable to load dashboard</h3>
+        <p style="font-size: 0.85rem; color: var(--text-secondary); max-width: 440px; margin: 0 auto 1rem;">${escapeHtml(msg || "There was a problem loading your dashboard metrics.")}</p>
+        <button class="btn btn-primary btn-sm" onclick="fetchDashboard()" type="button" style="display: inline-flex; align-items: center; gap: 0.4rem; margin: 0 auto;">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="23 4 23 10 17 10"></polyline><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path></svg>
+          <span>Retry</span>
+        </button>
+      </div>
+    `;
+  }
+}
+
+function renderGuestDashboard() {
+  hideDashboardFeedback();
+  if (elements.dashGreeting) elements.dashGreeting.textContent = "Welcome to";
+  if (elements.dashUserName) elements.dashUserName.textContent = "AssignFlow 2.0";
+  if (elements.dashSubtitle) elements.dashSubtitle.textContent = "Academic Workflow, Submission & Grading Platform";
+  if (elements.dashRolePill) elements.dashRolePill.style.display = "none";
+  if (elements.dashHeroCtaBtn) {
+    elements.dashHeroCtaBtn.className = "btn btn-primary dash-hero-cta";
+    elements.dashHeroCtaBtn.onclick = () => openAuthModal("signin");
+  }
+  if (elements.dashHeroCtaText) elements.dashHeroCtaText.textContent = "Sign In";
+
+  // Hide the blank metrics row on guest view
+  if (elements.dashMetricsRow) {
+    elements.dashMetricsRow.innerHTML = "";
+  }
+
+  // Teacher Workspace Portal Card
+  if (elements.dashMidLeftCard) {
+    elements.dashMidLeftCard.className = "dash-box-card guest-role-card";
+    elements.dashMidLeftCard.innerHTML = `
+      <div class="dash-card-header">
+        <h2 class="dash-card-title" style="display: flex; align-items: center; gap: 0.5rem;">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--primary, #0f766e)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M22 10v6M2 10l10-5 10 5-10 5z"/><path d="M6 12v5c3 3 9 3 12 0v-5"/>
+          </svg>
+          <span>Teacher Workspace</span>
+        </h2>
+      </div>
+      <div class="dash-empty-state" style="padding: 1.5rem 1rem; text-align: left;">
+        <p style="margin-bottom: 1.25rem; font-size: 0.88rem; color: var(--text-secondary); line-height: 1.5;">
+          Manage courses, publish assignments, set policy deadlines, verify physical work via the <strong>Quick Sign Grid</strong>, and evaluate submissions with <strong>Split-Screen SpeedGrader</strong>.
+        </p>
+        <button class="btn btn-primary" onclick="quickLoginAs('teacher')" type="button" style="width: 100%; display: flex; justify-content: center; align-items: center; gap: 0.5rem;">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><polyline points="10 17 15 12 10 7"/><line x1="15" y1="12" x2="3" y2="12"/></svg>
+          <span>Sign In as Teacher</span>
+        </button>
+      </div>
+    `;
+  }
+
+  // Student Workspace Portal Card
+  if (elements.dashMidCenterCard) {
+    elements.dashMidCenterCard.className = "dash-box-card guest-role-card";
+    elements.dashMidCenterCard.innerHTML = `
+      <div class="dash-card-header">
+        <h2 class="dash-card-title" style="display: flex; align-items: center; gap: 0.5rem;">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#059669" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1-2.5-2.5Z"/><path d="M6 6h10"/>
+          </svg>
+          <span>Student Workspace</span>
+        </h2>
+      </div>
+      <div class="dash-empty-state" style="padding: 1.5rem 1rem; text-align: left;">
+        <p style="margin-bottom: 1.25rem; font-size: 0.88rem; color: var(--text-secondary); line-height: 1.5;">
+          Access your enrolled classes, submit assignments via multi-photo camera upload or PDF, track submission history, deadlines, and view released grades.
+        </p>
+        <button class="btn btn-secondary" onclick="quickLoginAs('student')" type="button" style="width: 100%; display: flex; justify-content: center; align-items: center; gap: 0.5rem;">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><polyline points="10 17 15 12 10 7"/><line x1="15" y1="12" x2="3" y2="12"/></svg>
+          <span>Sign In as Student</span>
+        </button>
+      </div>
+    `;
+  }
+
+  // Dark Panel Overview
+  if (elements.dashMidRightCard) {
+    elements.dashMidRightCard.className = "dash-box-card dark-panel";
+    elements.dashMidRightCard.innerHTML = `
+      <div class="dark-panel-header">
+        <h3 class="dark-panel-title">AssignFlow 2.0 Features</h3>
+      </div>
+      <div style="padding: 1rem 0; font-size: 0.82rem; color: #94a3b8; line-height: 1.6;">
+        <div style="margin-bottom: 0.75rem; display: flex; align-items: flex-start; gap: 0.5rem;">
+          <span style="color: #38bdf8; font-weight: bold;">✓</span> <span>Independent submission, physical verification & grading.</span>
+        </div>
+        <div style="margin-bottom: 0.75rem; display: flex; align-items: flex-start; gap: 0.5rem;">
+          <span style="color: #38bdf8; font-weight: bold;">✓</span> <span>Class-level policies with assignment override support.</span>
+        </div>
+        <div style="display: flex; align-items: flex-start; gap: 0.5rem;">
+          <span style="color: #38bdf8; font-weight: bold;">✓</span> <span>Multi-version submissions with audit trail preservation.</span>
+        </div>
+      </div>
+    `;
+  }
+
+  // Bottom row cards
+  if (elements.dashBottomLeftCard) {
+    elements.dashBottomLeftCard.className = "dash-box-card";
+    elements.dashBottomLeftCard.innerHTML = `
+      <div class="dash-card-header"><h2 class="dash-card-title">Policy & Deadlines</h2></div>
+      <div style="padding: 1rem; font-size: 0.85rem; color: var(--text-secondary); line-height: 1.5;">
+        Configure late allowances, grace periods, penalty rules per class or assignment, and grant retrospective extensions with one click.
+      </div>
+    `;
+  }
+  if (elements.dashBottomCenterCard) {
+    elements.dashBottomCenterCard.className = "dash-box-card";
+    elements.dashBottomCenterCard.innerHTML = `
+      <div class="dash-card-header"><h2 class="dash-card-title">Quick Sign Grid</h2></div>
+      <div style="padding: 1rem; font-size: 0.85rem; color: var(--text-secondary); line-height: 1.5;">
+        Physical classroom assignment check-offs with single-key shortcuts, instant undo, audit history, and batch operations.
+      </div>
+    `;
+  }
+  if (elements.dashBottomRightCard) {
+    elements.dashBottomRightCard.className = "dash-box-card";
+    elements.dashBottomRightCard.innerHTML = `
+      <div class="dash-card-header"><h2 class="dash-card-title">SpeedGrader & Reports</h2></div>
+      <div style="padding: 1rem; font-size: 0.85rem; color: var(--text-secondary); line-height: 1.5;">
+        Split-screen PDF grading with marks, feedback tags, Save & Next workflow, grade release management, and CSV exports.
+      </div>
+    `;
+  }
+}
+
+/**
+ * 1-Click Demo Login for fast evaluations and local development
+ */
+async function quickLoginAs(role) {
+  let email = "rishijha1@gmail.com";
+  let password = "rishi123";
+
+  if (role === "student") {
+    email = "student@assignflow.com";
+    password = "Password123!";
+  } else if (role === "teacher") {
+    email = "rishijha1@gmail.com";
+    password = "rishi123";
+  }
+
+  showToast(`Signing in as ${role === "teacher" ? "Teacher" : "Student"}...`, "info");
+  try {
+    let res = await fetch(API_ENDPOINTS.authLogin, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify({ email, password }),
+    });
+
+    // Fallback for teacher if rishijha1 was modified
+    if (!res.ok && role === "teacher") {
+      res = await fetch(API_ENDPOINTS.authLogin, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ email: "teacher@assignflow.com", password: "Password123!" }),
+      });
+    }
+
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData.detail || "Sign in failed");
+    }
+
+    const data = await res.json();
+    if (data.access_token) {
+      setAuthToken(data.access_token);
+    }
+    await applyAuthenticatedUserSession(data.user);
+    closeAuthModal();
+    showToast(`Signed in as ${data.user.full_name} (${capitalize(data.user.role)})!`, "success");
+  } catch (err) {
+    console.error("Quick login failed:", err);
+    showToast(`Quick Sign In error: ${err.message}`, "error");
+    openAuthModal("signin", err.message);
+  }
+}
+
+/**
  * Fetches role-scoped dashboard metrics, cards, and donut data (Semester-aware)
  */
 async function fetchDashboard() {
   const epoch = state.authEpoch;
+
+  // Unauthenticated guest check
+  if (!state.currentUser) {
+    renderGuestDashboard();
+    return;
+  }
+
   try {
+    if (!elements.dashMetricsRow || elements.dashMetricsRow.children.length === 0) {
+      showDashboardLoading();
+    }
+
     // If user is a teacher, attempt to load semester-scoped dashboard
     if (state.currentUser?.role === "teacher") {
       if (!state.semesters || state.semesters.length === 0) {
@@ -6463,6 +6996,7 @@ async function fetchDashboard() {
         });
         if (semRes.ok) {
           const semDashData = await semRes.json();
+          hideDashboardFeedback();
           renderSemesterDashboard(semDashData);
           return;
         }
@@ -6479,14 +7013,18 @@ async function fetchDashboard() {
     if (epoch !== state.authEpoch) return;
     if (res.ok) {
       const data = await res.json();
+      hideDashboardFeedback();
       renderDashboard(data);
     } else if (res.status === 401) {
+      hideDashboardFeedback();
       openAuthModal("signin");
     } else {
       console.error("Dashboard fetch error:", res.status);
+      showDashboardError(`Failed to load dashboard data (HTTP ${res.status}).`);
     }
   } catch (err) {
     console.error("Failed to load dashboard data:", err);
+    showDashboardError("Unable to load dashboard data. Please check your connection and retry.");
   }
 }
 
@@ -7165,6 +7703,7 @@ function renderDashboard(data) {
   }
   if (elements.dashHeroCtaBtn) {
     elements.dashHeroCtaBtn.className = isTeacher ? "dash-hero-cta teacher-cta" : "dash-hero-cta student-cta";
+    elements.dashHeroCtaBtn.onclick = isTeacher ? () => openDrawer() : () => openClassesModal();
   }
   if (elements.dashHeroCtaText) {
     elements.dashHeroCtaText.textContent = isTeacher ? "Create Assignment" : "Join Class";
@@ -7283,62 +7822,150 @@ function renderDashboard(data) {
 
   // 3. Middle Row Cards
   if (isTeacher) {
-    // Left: Recent Submissions
-    const submissionsList = (data.recent_submissions || []).map((sub) => {
-      const avatarColor = getAvatarColor(sub.student_name);
-      const initial = (sub.student_name || "S").charAt(0).toUpperCase();
+    // 3A. Teacher Middle Left: My Classes
+    const classesList = (data.my_classes || []).map((cls) => `
+      <div class="dash-list-item" style="cursor: pointer;" onclick="viewSubjectDetail(${cls.id})">
+        <div class="dash-item-main">
+          <div class="dash-icon-box purple">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1-2.5-2.5Z"></path>
+              <path d="M6 6h10"></path>
+              <path d="M6 10h10"></path>
+            </svg>
+          </div>
+          <div class="dash-item-texts">
+            <span class="dash-item-title">${escapeHtml(cls.name)}</span>
+            <span class="dash-item-sub">${escapeHtml(cls.description || "Coursework")}</span>
+          </div>
+        </div>
+        <div class="dash-item-meta">
+          <span class="dash-item-time">${cls.student_count || 0} students</span>
+          <svg class="dash-item-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"></polyline></svg>
+        </div>
+      </div>
+    `).join("");
+
+    if (elements.dashMidLeftCard) {
+      elements.dashMidLeftCard.className = "dash-box-card";
+      elements.dashMidLeftCard.innerHTML = `
+        <div class="dash-card-header">
+          <h2 class="dash-card-title">My Classes</h2>
+          <button class="dash-card-link" onclick="openClassesModal()">View All &rarr;</button>
+        </div>
+        <div class="dash-list">
+          ${classesList || '<div class="dash-empty-state"><p>No classes created yet.</p><button class="btn btn-secondary btn-sm" onclick="openClassesModal()">+ Create Class</button></div>'}
+        </div>
+      `;
+    }
+
+    // 3B. Teacher Middle Center: Submissions Overview Donut
+    if (elements.dashMidCenterCard) {
+      elements.dashMidCenterCard.className = "dash-box-card";
+      elements.dashMidCenterCard.innerHTML = `
+        <div class="dash-card-header">
+          <h2 class="dash-card-title">Submissions Overview</h2>
+        </div>
+        <div id="teacherDonutContainer"></div>
+      `;
+      const overview = data.submissions_overview || { graded: 0, pending: 0, late: 0, total: 0 };
+      if (overview.released !== undefined && overview.draft !== undefined && overview.ungraded !== undefined) {
+        renderDonutChart("teacherDonutContainer", overview.total, "Total", [
+          { label: "Released", value: overview.released, color: "#24764B" },
+          { label: "Draft", value: overview.draft, color: "#626963" },
+          { label: "Ungraded", value: overview.ungraded, color: "#946200" },
+          { label: "Late", value: overview.late, color: "#B42318" },
+        ]);
+      } else {
+        renderDonutChart("teacherDonutContainer", overview.total, "Total", [
+          { label: "Graded", value: overview.graded, color: "#24764B" },
+          { label: "Pending", value: overview.pending, color: "#D9E8DF" },
+          { label: "Late", value: overview.late, color: "#B42318" },
+        ]);
+      }
+    }
+
+    // 3C. Teacher Middle Right: Dark Contrast Charcoal Panel (Upcoming Deadlines & Quick Actions)
+    const deadlinesList = (data.upcoming_deadlines || []).map((asgn) => {
+      const daysText = asgn.days_left >= 0 ? `${asgn.days_left} days left` : "Overdue";
+      const formattedDate = formatDisplayDate(asgn.due_date);
       return `
-        <div class="dash-list-item">
-          <div class="dash-item-main">
-            <div class="dash-user-avatar" style="background-color: ${avatarColor};">${initial}</div>
-            <div class="dash-item-texts">
-              <span class="dash-item-title">${escapeHtml(sub.student_name)}</span>
-              <span class="dash-item-sub">${escapeHtml(sub.assignment_title)}</span>
+        <div class="dark-deadline-item" onclick="navigateToView('assignments')">
+          <div class="dark-deadline-left">
+            <div class="dark-calendar-icon-box">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                <rect width="18" height="18" x="3" y="4" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" x2="21" y1="10" y2="10"></line>
+              </svg>
+            </div>
+            <div class="dark-deadline-texts">
+              <span class="dark-deadline-title">${escapeHtml(asgn.class_name || "General")} – ${escapeHtml(asgn.title)}</span>
+              <span class="dark-deadline-date">${formattedDate}</span>
             </div>
           </div>
-          <div class="dash-item-meta">
-            <span class="dash-item-time">${escapeHtml(sub.relative_time)}</span>
-            <span class="dash-pill ${sub.is_late ? "pill-overdue" : "pill-new"}">${sub.is_late ? "Late" : "New"}</span>
-          </div>
+          <span class="dark-pill-badge">${daysText}</span>
+          <button class="dark-chevron-btn" title="View assignment">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"></polyline></svg>
+          </button>
         </div>
       `;
     }).join("");
 
-    elements.dashMidLeftCard.innerHTML = `
-      <div class="dash-card-header">
-        <h2 class="dash-card-title">Recent Submissions</h2>
-        <button class="dash-card-link" id="linkRecentSubmissionsViewAll">View All &rarr;</button>
-      </div>
-      <div class="dash-list">
-        ${submissionsList || '<div class="dash-empty-state"><p>No recent submissions yet.</p></div>'}
-      </div>
-    `;
-
-    document.getElementById("linkRecentSubmissionsViewAll")?.addEventListener("click", () => {
-      navigateToView("assignments");
-    });
-
-    // Teacher Right: Submissions Overview Donut
-    elements.dashMidRightCard.innerHTML = `
-      <div class="dash-card-header">
-        <h2 class="dash-card-title">Submissions Overview</h2>
-      </div>
-      <div id="teacherDonutContainer"></div>
-    `;
-    const overview = data.submissions_overview || { graded: 0, pending: 0, late: 0, total: 0 };
-    if (overview.released !== undefined && overview.draft !== undefined && overview.ungraded !== undefined) {
-      renderDonutChart("teacherDonutContainer", overview.total, "Total", [
-        { label: "Released", value: overview.released, color: "#24764B" },
-        { label: "Draft", value: overview.draft, color: "#626963" },
-        { label: "Ungraded", value: overview.ungraded, color: "#946200" },
-        { label: "Late", value: overview.late, color: "#B42318" },
-      ]);
-    } else {
-      renderDonutChart("teacherDonutContainer", overview.total, "Total", [
-        { label: "Graded", value: overview.graded, color: "#24764B" },
-        { label: "Pending", value: overview.pending, color: "#D9E8DF" },
-        { label: "Late", value: overview.late, color: "#B42318" },
-      ]);
+    if (elements.dashMidRightCard) {
+      elements.dashMidRightCard.style.display = "flex";
+      elements.dashMidRightCard.className = "dash-box-card dark-panel";
+      elements.dashMidRightCard.innerHTML = `
+        <div class="dark-panel-section">
+          <div class="dark-section-header">
+            <h2 class="dark-section-title">Upcoming Deadlines</h2>
+            <button class="dark-section-link" onclick="navigateToView('assignments')">View all</button>
+          </div>
+          <div class="dark-deadlines-list">
+            ${deadlinesList || '<div class="dark-empty-state"><p>No upcoming deadlines.</p></div>'}
+          </div>
+        </div>
+        <div class="dark-panel-section">
+          <div class="dark-section-header" style="margin-top: 0.5rem;">
+            <h2 class="dark-section-title">Quick Actions</h2>
+          </div>
+          <div class="dark-quick-actions-list">
+            <div class="dark-quick-action-item" onclick="openDrawer()">
+              <div class="dark-qa-left">
+                <div class="dark-qa-icon">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+                </div>
+                <div class="dark-qa-texts">
+                  <span class="dark-qa-title">Create Assignment</span>
+                  <span class="dark-qa-desc">Add a new assignment for your class</span>
+                </div>
+              </div>
+              <div class="dark-chevron-btn"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"></polyline></svg></div>
+            </div>
+            <div class="dark-quick-action-item" onclick="navigateToView('quick-sign')">
+              <div class="dark-qa-left">
+                <div class="dark-qa-icon">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
+                </div>
+                <div class="dark-qa-texts">
+                  <span class="dark-qa-title">Quick Sign Grid</span>
+                  <span class="dark-qa-desc">Bulk verify offline submissions</span>
+                </div>
+              </div>
+              <div class="dark-chevron-btn"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"></polyline></svg></div>
+            </div>
+            <div class="dark-quick-action-item" onclick="navigateToView('submissions')">
+              <div class="dark-qa-left">
+                <div class="dark-qa-icon">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M22 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>
+                </div>
+                <div class="dark-qa-texts">
+                  <span class="dark-qa-title">Review Submissions</span>
+                  <span class="dark-qa-desc">Open SpeedGrader & evaluation</span>
+                </div>
+              </div>
+              <div class="dark-chevron-btn"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"></polyline></svg></div>
+            </div>
+          </div>
+        </div>
+      `;
     }
 
   } else {
@@ -7548,137 +8175,156 @@ function renderDashboard(data) {
 
   // 4. Bottom Row Cards
   if (isTeacher) {
-    // Left: My Classes
-    const classesList = (data.my_classes || []).map((cls) => `
-      <div class="dash-list-item">
-        <div class="dash-item-main">
-          <div class="dash-icon-box purple">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path>
-              <circle cx="9" cy="7" r="4"></circle>
-              <path d="M23 21v-2a4 4 0 0 0-3-3.87"></path>
-              <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
-            </svg>
-          </div>
-          <div class="dash-item-texts">
-            <span class="dash-item-title">${escapeHtml(cls.name)}</span>
-            <span class="dash-item-sub">${escapeHtml(cls.description)}</span>
-          </div>
-        </div>
-        <div class="dash-item-meta">
-          <span class="dash-item-time">${cls.student_count} students</span>
-        </div>
-      </div>
-    `).join("");
-
-    elements.dashBottomLeftCard.innerHTML = `
-      <div class="dash-card-header">
-        <h2 class="dash-card-title">My Classes</h2>
-        <button class="dash-card-link" id="linkTeacherClassesViewAll">View All &rarr;</button>
-      </div>
-      <div class="dash-list">
-        ${classesList || '<div class="dash-empty-state"><p>No classes created yet.</p></div>'}
-      </div>
-    `;
-
-    document.getElementById("linkTeacherClassesViewAll")?.addEventListener("click", () => {
-      openClassesModal();
-    });
-
-    // Right: Upcoming Deadlines
-    const deadlinesList = (data.upcoming_deadlines || []).map((asgn) => {
-      const badge = formatDateBadge(asgn.due_date);
-      const daysText = asgn.days_left >= 0 ? `${asgn.days_left} days left` : "Overdue";
-      const chipClass = asgn.days_left <= 2 ? "days-left-chip" : (asgn.days_left <= 5 ? "days-left-chip warning" : "days-left-chip muted");
+    // 4A. Teacher Bottom Left: Recent Submissions
+    const submissionsList = (data.recent_submissions || []).map((sub) => {
+      const avatarColor = getAvatarColor(sub.student_name);
+      const initial = (sub.student_name || "S").charAt(0).toUpperCase();
       return `
-        <div class="dash-list-item">
+        <div class="dash-list-item" style="cursor: pointer;" onclick="navigateToView('submissions')">
           <div class="dash-item-main">
-            <div class="dash-date-badge">
-              <span class="dash-date-month">${badge.month}</span>
-              <span class="dash-date-day">${badge.day}</span>
-            </div>
+            <div class="dash-user-avatar" style="background-color: ${avatarColor};">${initial}</div>
             <div class="dash-item-texts">
-              <span class="dash-item-title">${escapeHtml(asgn.title)}</span>
-              <span class="dash-item-sub">${escapeHtml(asgn.class_name)}</span>
+              <span class="dash-item-title">${escapeHtml(sub.student_name)}</span>
+              <span class="dash-item-sub">${escapeHtml(sub.assignment_title)}</span>
             </div>
           </div>
           <div class="dash-item-meta">
-            <span class="${chipClass}">${daysText}</span>
+            <span class="dash-item-time">${escapeHtml(sub.relative_time)}</span>
+            <span class="dash-pill ${sub.is_late ? "pill-overdue" : "pill-new"}">${sub.status || (sub.is_late ? "Late" : "New")}</span>
           </div>
         </div>
       `;
     }).join("");
 
-    elements.dashBottomRightCard.innerHTML = `
-      <div class="dash-card-header">
-        <h2 class="dash-card-title">Upcoming Deadlines</h2>
-        <button class="dash-card-link" id="linkTeacherDeadlinesViewAll">View All &rarr;</button>
-      </div>
-      <div class="dash-list">
-        ${deadlinesList || '<div class="dash-empty-state"><p>No upcoming deadlines.</p></div>'}
-      </div>
-    `;
-
-    document.getElementById("linkTeacherDeadlinesViewAll")?.addEventListener("click", () => {
-      navigateToView("assignments");
-    });
-
-    // Bottom Full Width: Quick Actions
-    elements.dashFullWidthWrap.innerHTML = `
-      <div class="dash-quick-actions-card">
-        <div class="qa-header">
-          <div class="qa-icon">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/>
-            </svg>
-          </div>
-          <div>
-            <h2 class="qa-title">Quick Actions</h2>
-            <p class="qa-subtitle">Common tasks to manage your classes and assignments</p>
-          </div>
+    if (elements.dashBottomLeftCard) {
+      elements.dashBottomLeftCard.className = "dash-box-card";
+      elements.dashBottomLeftCard.innerHTML = `
+        <div class="dash-card-header">
+          <h2 class="dash-card-title">Recent Submissions</h2>
+          <button class="dash-card-link" onclick="navigateToView('submissions')">View All &rarr;</button>
         </div>
-        <div class="qa-grid">
-          <button class="qa-tile" id="qaTileCreateAssignment" type="button">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
-              <polyline points="14 2 14 8 20 8"></polyline>
-              <line x1="12" y1="18" x2="12" y2="12"></line>
-              <line x1="9" y1="15" x2="15" y2="15"></line>
-            </svg>
-            <span>Create Assignment</span>
-          </button>
-          <button class="qa-tile" id="qaTileManageClasses" type="button">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path>
-              <circle cx="9" cy="7" r="4"></circle>
-              <path d="M23 21v-2a4 4 0 0 0-3-3.87"></path>
-              <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
-            </svg>
-            <span>Manage Classes</span>
-          </button>
-          <button class="qa-tile" id="qaTileReviewSubmissions" type="button">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
-              <polyline points="22 4 12 14.01 9 11.01"></polyline>
-            </svg>
-            <span>Review Submissions</span>
-          </button>
-          <button class="qa-tile" id="qaTileViewAnalytics" type="button">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <line x1="18" y1="20" x2="18" y2="10"></line>
-              <line x1="12" y1="20" x2="12" y2="4"></line>
-              <line x1="6" y1="20" x2="6" y2="14"></line>
-            </svg>
-            <span>View Analytics</span>
-          </button>
+        <div class="dash-list">
+          ${submissionsList || '<div class="dash-empty-state"><p>No recent submissions yet.</p></div>'}
         </div>
-      </div>
-    `;
+      `;
+    }
 
-    document.getElementById("qaTileCreateAssignment")?.addEventListener("click", () => openDrawer());
-    document.getElementById("qaTileManageClasses")?.addEventListener("click", () => openClassesModal());
-    document.getElementById("qaTileReviewSubmissions")?.addEventListener("click", () => navigateToView("assignments"));
-    document.getElementById("qaTileViewAnalytics")?.addEventListener("click", () => navigateToView("analytics"));
+    // 4B. Teacher Bottom Center: Grading Queue
+    const realQueue = data.grading_queue || [];
+    let queueHtml = "";
+    if (realQueue.length > 0) {
+      queueHtml = realQueue.slice(0, 5).map((item) => {
+        const isReeval = Boolean(item.needs_reevaluation);
+        const badgeClass = isReeval ? "dash-queue-pill warning" : "dash-queue-pill";
+        const badgeText = isReeval ? "Re-eval Request" : (item.is_late ? "Late (Ungraded)" : "Needs Grading");
+        return `
+          <div class="dash-queue-item" data-sub-id="${item.id}" data-asgn-id="${item.assignment_id}" style="cursor: pointer;">
+            <div class="dash-queue-left">
+              <div class="dash-queue-icon" style="background: rgba(40, 87, 71, 0.1); color: var(--primary);">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                  <polyline points="14 2 14 8 20 8"></polyline>
+                  <line x1="16" y1="13" x2="8" y2="13"></line>
+                  <line x1="16" y1="17" x2="8" y2="17"></line>
+                </svg>
+              </div>
+              <div class="dash-queue-texts">
+                <span class="dash-queue-title">${escapeHtml(item.student_name)} • ${escapeHtml(item.assignment_title)}</span>
+                <span class="dash-queue-sub">${escapeHtml(item.class_name || "Coursework")} • ${formatDisplayDate(item.submitted_at)}</span>
+              </div>
+            </div>
+            <span class="${badgeClass}">${badgeText}</span>
+            <div class="dash-metric-chevron" style="width: 28px; height: 28px;">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"></polyline></svg>
+            </div>
+          </div>
+        `;
+      }).join("");
+    } else {
+      queueHtml = '<div class="dash-empty-state"><p>All caught up! No pending submissions needing grading.</p></div>';
+    }
+
+    if (elements.dashBottomCenterCard) {
+      elements.dashBottomCenterCard.className = "dash-box-card";
+      elements.dashBottomCenterCard.innerHTML = `
+        <div class="dash-card-header">
+          <h2 class="dash-card-title">Grading Queue ${realQueue.length ? `(${realQueue.length})` : ""}</h2>
+          <button class="dash-card-link" onclick="navigateToView('submissions')">View all</button>
+        </div>
+        <div class="dash-queue-list">
+          ${queueHtml}
+        </div>
+      `;
+
+      // Direct SpeedGrader workspace opening from Dashboard Grading Queue
+      elements.dashBottomCenterCard.querySelectorAll(".dash-queue-item").forEach((qEl) => {
+        qEl.addEventListener("click", () => {
+          const subId = parseInt(qEl.getAttribute("data-sub-id"), 10);
+          const item = realQueue.find((q) => q.id === subId);
+          if (item) {
+            state.currentGradingAssignment = {
+              id: item.assignment_id,
+              title: item.assignment_title,
+              class_name: item.class_name,
+              max_marks: 100,
+            };
+            state.currentGradingSubmissions = realQueue;
+            const foundIdx = realQueue.findIndex((q) => q.id === subId);
+            state.currentGradingIndex = foundIdx >= 0 ? foundIdx : 0;
+            openGradingWorkspace(state.currentGradingIndex);
+          }
+        });
+      });
+    }
+
+    // 4C. Teacher Bottom Right: Academic Schedule & Overview
+    if (elements.dashBottomRightCard) {
+      elements.dashBottomRightCard.className = "dash-box-card";
+      const activeSem = state.activeSemester || (state.semesters && state.semesters.length > 0 ? state.semesters[0] : null);
+      if (activeSem) {
+        const months = generateSemesterTimelineMonths(activeSem.start_date, activeSem.end_date);
+        const timelineNodesHtml = months.map((m) => `
+          <div class="timeline-month-node ${m.isCurrent ? 'active' : ''}">
+            <div class="timeline-dot-wrap"><div class="timeline-dot"></div></div>
+            <div class="timeline-month-label">
+              <span class="t-month">${m.name}</span>
+              <span class="t-year">${m.year}</span>
+            </div>
+            ${m.isCurrent ? '<span class="timeline-current-badge">Current</span>' : ''}
+          </div>
+        `).join("");
+
+        elements.dashBottomRightCard.innerHTML = `
+          <div class="dash-card-header">
+            <h2 class="dash-card-title">Academic Schedule (${escapeHtml(activeSem.name)})</h2>
+            <button class="dash-card-link" onclick="navigateToView('semesters')">Manage &rarr;</button>
+          </div>
+          <div class="semester-timeline-container">
+            <div class="semester-timeline-track">
+              <div class="timeline-line"></div>
+              <div class="timeline-nodes-row">
+                ${timelineNodesHtml}
+              </div>
+            </div>
+          </div>
+        `;
+      } else {
+        elements.dashBottomRightCard.innerHTML = `
+          <div class="dash-card-header">
+            <h2 class="dash-card-title">Academic Schedule</h2>
+            <button class="dash-card-link" onclick="navigateToView('semesters')">Configure &rarr;</button>
+          </div>
+          <div class="dash-empty-state" style="padding: 1.5rem 1rem;">
+            <div class="dash-icon-box sage" style="margin: 0 auto 0.75rem; width: 44px; height: 44px;">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect width="18" height="18" x="3" y="4" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" x2="21" y1="10" y2="10"></line></svg>
+            </div>
+            <p style="font-weight: 600; color: var(--text-main); margin-bottom: 0.25rem;">Academic Semesters</p>
+            <p style="font-size: 0.8rem; color: var(--text-muted); margin-bottom: 1rem;">Organize your subjects, policies, and cohorts by academic term.</p>
+            <button class="btn btn-secondary btn-sm" onclick="navigateToView('semesters')">+ Configure Semesters</button>
+          </div>
+        `;
+      }
+    }
 
   } else {
     // Student Bottom Row: 3 Columns
@@ -8064,7 +8710,7 @@ async function handleLogout() {
     await fetch(API_ENDPOINTS.authLogout, {
       method: "POST",
       credentials: "same-origin",
-      headers: { Accept: "application/json" },
+      headers: getAuthHeaders(),
       signal: state.activeAbortController?.signal,
     });
     if (epoch !== state.authEpoch) return;
@@ -8098,7 +8744,7 @@ async function fetchClasses() {
     const res = await fetch(API_ENDPOINTS.classes, {
       method: "GET",
       credentials: "same-origin",
-      headers: { Accept: "application/json" },
+      headers: getAuthHeaders(),
       signal: state.activeAbortController?.signal,
     });
     if (epoch !== state.authEpoch) return;
@@ -8231,7 +8877,7 @@ async function openStructureModal() {
     const res = await fetch(`${API_ENDPOINTS.assignments}/structure/units`, {
       method: "GET",
       credentials: "same-origin",
-      headers: { Accept: "application/json" },
+      headers: getAuthHeaders(),
       signal: state.activeAbortController?.signal,
     });
     if (elements.structureLoadingSpinner) elements.structureLoadingSpinner.style.display = "none";
@@ -8567,7 +9213,7 @@ async function handleDeleteClass(classId, className) {
     const res = await fetch(`${API_ENDPOINTS.classes}/${classId}`, {
       method: "DELETE",
       credentials: "same-origin",
-      headers: { Accept: "application/json" },
+      headers: getAuthHeaders(),
       signal: state.activeAbortController?.signal,
     });
     if (epoch !== state.authEpoch) return;
@@ -8605,7 +9251,7 @@ async function handleViewClassStudents(classId, className) {
     const res = await fetch(`${API_ENDPOINTS.classes}/${classId}/students`, {
       method: "GET",
       credentials: "same-origin",
-      headers: { Accept: "application/json" },
+      headers: getAuthHeaders(),
       signal: state.activeAbortController?.signal,
     });
     if (epoch !== state.authEpoch) return;
@@ -8685,21 +9331,25 @@ function clearClassesAlert() {
  */
 async function fetchStudentSubmissions(assignments) {
   if (!assignments || !assignments.length) return;
+  if (!state.mySubmissions) state.mySubmissions = {};
   const fetchPromises = assignments.map(async (assignment) => {
     try {
       const res = await fetch(`${API_ENDPOINTS.assignments}/${assignment.id}/submissions/me`, {
         method: "GET",
         credentials: "same-origin",
-        headers: { Accept: "application/json" },
+        headers: getAuthHeaders(),
       });
       if (res.ok) {
         const sub = await res.json();
         state.mySubmissions[assignment.id] = sub;
+        state.mySubmissions[String(assignment.id)] = sub;
       } else {
         state.mySubmissions[assignment.id] = null;
+        state.mySubmissions[String(assignment.id)] = null;
       }
     } catch (e) {
       state.mySubmissions[assignment.id] = null;
+      state.mySubmissions[String(assignment.id)] = null;
     }
   });
   await Promise.allSettled(fetchPromises);
@@ -8759,6 +9409,107 @@ function handleSubmissionFileSelection(file) {
 }
 
 /**
+ * Switches between single file upload mode and multi-photo capture mode
+ */
+function switchSubmitMode(mode) {
+  state.submissionUploadMode = mode;
+  if (mode === "photos") {
+    if (elements.btnSubmitModePhotos) {
+      elements.btnSubmitModePhotos.className = "btn btn-sm btn-primary";
+    }
+    if (elements.btnSubmitModeFile) {
+      elements.btnSubmitModeFile.className = "btn btn-sm btn-secondary";
+    }
+    if (elements.documentUploadGroup) elements.documentUploadGroup.style.display = "none";
+    if (elements.photosUploadGroup) elements.photosUploadGroup.style.display = "block";
+  } else {
+    if (elements.btnSubmitModeFile) {
+      elements.btnSubmitModeFile.className = "btn btn-sm btn-primary";
+    }
+    if (elements.btnSubmitModePhotos) {
+      elements.btnSubmitModePhotos.className = "btn btn-sm btn-secondary";
+    }
+    if (elements.documentUploadGroup) elements.documentUploadGroup.style.display = "block";
+    if (elements.photosUploadGroup) elements.photosUploadGroup.style.display = "none";
+  }
+}
+
+/**
+ * Handles multi-photo selection for mobile camera capture
+ */
+function handlePhotosSelected(e) {
+  const newFiles = Array.from(e.target.files || []);
+  if (!newFiles.length) return;
+
+  if (state.selectedSubmissionPhotos.length + newFiles.length > 30) {
+    showToast("Maximum 30 photos allowed per submission.", "warning");
+    return;
+  }
+
+  state.selectedSubmissionPhotos = state.selectedSubmissionPhotos.concat(newFiles);
+  renderSelectedPhotosPreview();
+}
+
+/**
+ * Renders thumbnail gallery for selected photos
+ */
+function renderSelectedPhotosPreview() {
+  if (!elements.selectedPhotosList) return;
+  elements.selectedPhotosList.innerHTML = "";
+
+  if (state.selectedSubmissionPhotos.length === 0) {
+    if (elements.selectedPhotosContainer) elements.selectedPhotosContainer.style.display = "none";
+    if (elements.submissionPhotosDropzoneContent) elements.submissionPhotosDropzoneContent.style.display = "block";
+    if (elements.photosCountLabel) elements.photosCountLabel.textContent = "0 photos selected";
+    return;
+  }
+
+  if (elements.selectedPhotosContainer) elements.selectedPhotosContainer.style.display = "block";
+  if (elements.submissionPhotosDropzoneContent) elements.submissionPhotosDropzoneContent.style.display = "none";
+  if (elements.photosCountLabel) {
+    elements.photosCountLabel.textContent = `${state.selectedSubmissionPhotos.length} photo${state.selectedSubmissionPhotos.length === 1 ? "" : "s"} selected`;
+  }
+
+  state.selectedSubmissionPhotos.forEach((file, idx) => {
+    const card = document.createElement("div");
+    card.style.cssText = "position: relative; width: 70px; height: 70px; border-radius: 8px; overflow: hidden; border: 1px solid #cbd5e1; background: #f8fafc;";
+    
+    const img = document.createElement("img");
+    img.src = URL.createObjectURL(file);
+    img.style.cssText = "width: 100%; height: 100%; object-fit: cover;";
+    
+    const num = document.createElement("span");
+    num.textContent = idx + 1;
+    num.style.cssText = "position: absolute; bottom: 2px; left: 2px; font-size: 10px; font-weight: 700; background: rgba(0,0,0,0.6); color: #fff; padding: 1px 4px; border-radius: 4px;";
+
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.innerHTML = "&times;";
+    delBtn.style.cssText = "position: absolute; top: 2px; right: 2px; width: 18px; height: 18px; border-radius: 50%; background: #ef4444; color: #fff; border: none; font-size: 12px; line-height: 1; cursor: pointer; display: flex; align-items: center; justify-content: center;";
+    delBtn.onclick = (evt) => {
+      evt.stopPropagation();
+      removePhotoAtIndex(idx);
+    };
+
+    card.appendChild(img);
+    card.appendChild(num);
+    card.appendChild(delBtn);
+    elements.selectedPhotosList.appendChild(card);
+  });
+}
+
+function removePhotoAtIndex(idx) {
+  state.selectedSubmissionPhotos.splice(idx, 1);
+  renderSelectedPhotosPreview();
+}
+
+function clearSelectedPhotos() {
+  state.selectedSubmissionPhotos = [];
+  if (elements.submissionPhotosInput) elements.submissionPhotosInput.value = "";
+  renderSelectedPhotosPreview();
+}
+
+/**
  * Clears selected file from the submission dropzone
  */
 function resetSubmissionDropzone() {
@@ -8771,6 +9522,8 @@ function resetSubmissionDropzone() {
   if (elements.submissionDropzoneContent) {
     elements.submissionDropzoneContent.style.display = "flex";
   }
+  clearSelectedPhotos();
+  switchSubmitMode("file");
 }
 
 /**
@@ -8778,24 +9531,34 @@ function resetSubmissionDropzone() {
  */
 async function openSubmitWorkModal(assignment, submission = null) {
   state.currentSubmittingAssignment = assignment;
-  let existingSub = submission || (state.mySubmissions ? state.mySubmissions[assignment.id] : null);
+  let existingSub = submission || (state.mySubmissions ? (state.mySubmissions[assignment.id] || state.mySubmissions[String(assignment.id)]) : null);
 
   if (!existingSub || existingSub.resubmission_allowed === undefined) {
     try {
       const res = await fetch(`${API_ENDPOINTS.assignments}/${assignment.id}/submissions/me`, {
         method: "GET",
         credentials: "same-origin",
-        headers: { Accept: "application/json" },
+        headers: getAuthHeaders(),
       });
       if (res.ok) {
         existingSub = await res.json();
         if (state.mySubmissions) {
           state.mySubmissions[assignment.id] = existingSub;
+          state.mySubmissions[String(assignment.id)] = existingSub;
         }
       }
     } catch (e) {
       console.warn("Could not fetch submission details for submit modal:", e);
     }
+  }
+
+  const isResubmission = Boolean(existingSub && (existingSub.resubmission_allowed || existingSub.submission_status === "RETURNED"));
+
+  // If already submitted and resubmission is not authorized, view submission instead of duplicate submit
+  if (existingSub && !isResubmission) {
+    showToast("You have already submitted work for this assignment.", "info");
+    openViewSubmissionModal(assignment, existingSub);
+    return;
   }
 
   state.currentSubmittingExistingSubmission = existingSub;
@@ -8806,8 +9569,6 @@ async function openSubmitWorkModal(assignment, submission = null) {
     elements.submitWorkAlert.style.display = "none";
     elements.submitWorkAlert.textContent = "";
   }
-
-  const isResubmission = Boolean(existingSub && existingSub.resubmission_allowed);
 
   let isExpired = false;
   let deadlineDate = null;
@@ -8919,6 +9680,86 @@ function closeSubmitWorkModal() {
 }
 
 /**
+ * Synchronizes frontend submission state across all views after work is submitted or revised
+ */
+function refreshViewsAfterSubmission(data, wasResubmission = false) {
+  const asId = state.currentSubmittingAssignment?.id || data?.assignment_id;
+  if (asId) {
+    if (!state.mySubmissions) state.mySubmissions = {};
+    state.mySubmissions[asId] = data;
+    state.mySubmissions[String(asId)] = data;
+  }
+
+  // 1. Immediately update matching entry in state.submissionsData without requiring a refresh
+  if (Array.isArray(state.submissionsData)) {
+    const subIdx = state.submissionsData.findIndex(
+      (s) => s.assignment_id === data.assignment_id || s.id === data.id
+    );
+    if (subIdx !== -1) {
+      state.submissionsData[subIdx] = {
+        ...state.submissionsData[subIdx],
+        ...data,
+        status: data.status || "submitted",
+        submission_status: data.submission_status || "SUBMITTED",
+        grade: data.grade || null,
+        feedback: data.feedback || null,
+        resubmission_allowed: false,
+        resubmission_deadline: null,
+        resubmission_note: null,
+        attempt_number: data.attempt_number || (state.submissionsData[subIdx].attempt_number || 1) + 1,
+        file_name: data.file_name,
+        file_size: data.file_size,
+        submitted_at: data.submitted_at,
+        notes: data.notes,
+      };
+    } else {
+      state.submissionsData.unshift({
+        ...data,
+        assignment_title: state.currentSubmittingAssignment?.title || "",
+        assignment_due_date: state.currentSubmittingAssignment?.due_date || null,
+        class_name: state.currentSubmittingAssignment?.class_name || "",
+        status: data.submission_status || data.status || "submitted",
+      });
+    }
+  }
+
+  // 2. Immediately re-render My Submissions page if present in DOM
+  filterAndRenderSubmissions();
+
+  // 3. Update current viewing submission if open
+  if (state.currentViewingSubmission && (state.currentViewingSubmission.id === data.id || state.currentViewingSubmission.assignment_id === data.assignment_id)) {
+    state.currentViewingSubmission = {
+      ...state.currentViewingSubmission,
+      ...data,
+      status: "submitted",
+      grade: null,
+      feedback: null,
+      resubmission_allowed: false,
+    };
+  }
+
+  // 4. Close submit modal
+  closeSubmitWorkModal();
+
+  if (wasResubmission) {
+    showToast(`Revision submitted successfully! (Attempt #${data.attempt_number || 2})`, "success");
+  } else {
+    showToast("Work submitted successfully!", "success");
+  }
+
+  // 5. Synchronize main assignments table and dashboard
+  applyFiltersAndRender();
+  if (state.activeView === "dashboard") {
+    fetchDashboard();
+  }
+
+  // 6. Synchronize Class/Subject assignments tab if currently viewing
+  if (state.activeSubjectId && document.getElementById("subjectTabContentWrap")) {
+    renderSubjectDetailView();
+  }
+}
+
+/**
  * Handles student submission form submission
  */
 async function handleSubmitWorkForm(e) {
@@ -8937,6 +9778,77 @@ async function handleSubmitWorkForm(e) {
     }
   }
 
+  const notes = elements.submissionNotes ? elements.submissionNotes.value.trim() : "";
+
+  // Multi-Photo Upload Mode
+  if (state.submissionUploadMode === "photos") {
+    if (!state.selectedSubmissionPhotos || state.selectedSubmissionPhotos.length === 0) {
+      if (elements.submissionPhotosError) {
+        elements.submissionPhotosError.textContent = "Please select or capture at least one photo page.";
+      }
+      return;
+    }
+    if (elements.submissionPhotosError) {
+      elements.submissionPhotosError.textContent = "";
+    }
+
+    if (elements.btnSubmitWork) elements.btnSubmitWork.disabled = true;
+    if (elements.submitWorkSpinner) elements.submitWorkSpinner.style.display = "inline-block";
+    if (elements.submitWorkBtnText) elements.submitWorkBtnText.textContent = "Compiling to PDF & Submitting...";
+    if (elements.submitWorkAlert) {
+      elements.submitWorkAlert.style.display = "none";
+      elements.submitWorkAlert.textContent = "";
+    }
+
+    const formData = new FormData();
+    formData.append("assignment_id", state.currentSubmittingAssignment.id);
+    for (const photo of state.selectedSubmissionPhotos) {
+      formData.append("photos", photo);
+    }
+    if (notes) {
+      formData.append("notes", notes);
+    }
+
+    try {
+      const response = await fetch(API_ENDPOINTS.submissionsV2.uploadPhotos, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: getAuthHeaders(),
+        body: formData,
+      });
+
+      if (response.status === 401) {
+        closeSubmitWorkModal();
+        openAuthModal("signin", "Please sign in to submit your work.");
+        return;
+      }
+
+      const data = await response.json();
+      if (!response.ok) {
+        const errorMsg = data.detail || `Submission failed (HTTP ${response.status})`;
+        if (elements.submitWorkAlert) {
+          elements.submitWorkAlert.textContent = errorMsg;
+          elements.submitWorkAlert.style.display = "block";
+        }
+        showToast(errorMsg, "error");
+        return;
+      }
+
+      const wasResubmission = Boolean(state.currentSubmittingExistingSubmission && (state.currentSubmittingExistingSubmission.resubmission_allowed || state.currentSubmittingExistingSubmission.submission_status === "RETURNED"));
+      refreshViewsAfterSubmission(data, wasResubmission);
+      await fetchAssignments();
+      return;
+    } catch (err) {
+      console.error("Photos upload error:", err);
+      showToast(err.message || "Network error while uploading photos.", "error");
+      return;
+    } finally {
+      if (elements.btnSubmitWork) elements.btnSubmitWork.disabled = false;
+      if (elements.submitWorkSpinner) elements.submitWorkSpinner.style.display = "none";
+      if (elements.submitWorkBtnText) elements.submitWorkBtnText.textContent = "Submit Work";
+    }
+  }
+
   const fileInput = elements.submissionFileInput;
   if (!fileInput.files || fileInput.files.length === 0) {
     if (elements.submissionFileError) {
@@ -8946,7 +9858,6 @@ async function handleSubmitWorkForm(e) {
   }
 
   const file = fileInput.files[0];
-  const notes = elements.submissionNotes ? elements.submissionNotes.value.trim() : "";
 
   // Set loading state
   if (elements.btnSubmitWork) elements.btnSubmitWork.disabled = true;
@@ -8967,6 +9878,7 @@ async function handleSubmitWorkForm(e) {
     const response = await fetch(`${API_ENDPOINTS.assignments}/${state.currentSubmittingAssignment.id}/submissions`, {
       method: "POST",
       credentials: "same-origin",
+      headers: getAuthHeaders(),
       body: formData,
     });
 
@@ -8988,65 +9900,10 @@ async function handleSubmitWorkForm(e) {
       return;
     }
 
-    // Success! Update local state
-    const wasResubmission = Boolean(state.currentSubmittingExistingSubmission && state.currentSubmittingExistingSubmission.resubmission_allowed);
-
-    // 1. Immediately update state.mySubmissions
-    state.mySubmissions[state.currentSubmittingAssignment.id] = data;
-
-    // 2. Immediately update matching entry in state.submissionsData without requiring a refresh
-    if (Array.isArray(state.submissionsData)) {
-      const subIdx = state.submissionsData.findIndex(
-        (s) => s.assignment_id === data.assignment_id || s.id === data.id
-      );
-      if (subIdx !== -1) {
-        state.submissionsData[subIdx] = {
-          ...state.submissionsData[subIdx],
-          ...data,
-          status: "submitted",
-          grade: null,
-          feedback: null,
-          resubmission_allowed: false,
-          resubmission_deadline: null,
-          resubmission_note: null,
-          attempt_number: data.attempt_number || (state.submissionsData[subIdx].attempt_number || 1) + 1,
-          file_name: data.file_name,
-          file_size: data.file_size,
-          submitted_at: data.submitted_at,
-          notes: data.notes,
-        };
-      }
-    }
-
-    // 3. Immediately re-render My Submissions page if present in DOM
-    filterAndRenderSubmissions();
-
-    // 4. Update current viewing submission if open
-    if (state.currentViewingSubmission && (state.currentViewingSubmission.id === data.id || state.currentViewingSubmission.assignment_id === data.assignment_id)) {
-      state.currentViewingSubmission = {
-        ...state.currentViewingSubmission,
-        ...data,
-        status: "submitted",
-        grade: null,
-        feedback: null,
-        resubmission_allowed: false,
-      };
-    }
-
-    // 5. Close submit modal
-    closeSubmitWorkModal();
-
-    if (wasResubmission) {
-      showToast(`Revision submitted successfully! (Attempt #${data.attempt_number || 2})`, "success");
-    } else {
-      showToast("Work submitted successfully!", "success");
-    }
-
-    // 6. Synchronize assignments table and dashboard
-    applyFiltersAndRender();
-    if (state.activeView === "dashboard") {
-      fetchDashboard();
-    }
+    // Success! Update local state and synchronize views
+    const wasResubmission = Boolean(state.currentSubmittingExistingSubmission && (state.currentSubmittingExistingSubmission.resubmission_allowed || state.currentSubmittingExistingSubmission.submission_status === "RETURNED"));
+    refreshViewsAfterSubmission(data, wasResubmission);
+    await fetchAssignments();
   } catch (err) {
     console.error("Submission failed:", err);
     if (elements.submitWorkAlert) {
@@ -9065,8 +9922,8 @@ async function handleSubmitWorkForm(e) {
  * Opens student's view-submission dialog
  */
 async function openViewSubmissionModal(assignment, submission = null) {
-  if (!submission && state.mySubmissions[assignment.id]) {
-    submission = state.mySubmissions[assignment.id];
+  if (!submission && state.mySubmissions) {
+    submission = state.mySubmissions[assignment.id] || state.mySubmissions[String(assignment.id)];
   }
 
   if (!submission || submission.resubmission_allowed === undefined || !submission.download_url) {
@@ -9074,11 +9931,14 @@ async function openViewSubmissionModal(assignment, submission = null) {
       const res = await fetch(`${API_ENDPOINTS.assignments}/${assignment.id}/submissions/me`, {
         method: "GET",
         credentials: "same-origin",
-        headers: { Accept: "application/json" },
+        headers: getAuthHeaders(),
       });
       if (res.ok) {
         submission = await res.json();
-        state.mySubmissions[assignment.id] = submission;
+        if (state.mySubmissions) {
+          state.mySubmissions[assignment.id] = submission;
+          state.mySubmissions[String(assignment.id)] = submission;
+        }
       }
     } catch (e) {
       console.warn("Could not fetch submission details:", e);
@@ -9268,10 +10128,116 @@ function closeViewSubmissionModal() {
 }
 
 /**
+ * Safely extracts a human-readable error message from backend API response or Error object.
+ * Prevents [object Object] from leaking into the UI.
+ */
+function formatApiErrorMessage(err, fallback = "An unexpected error occurred.") {
+  if (!err) return fallback;
+  if (typeof err === "string") {
+    const trimmed = err.trim();
+    return trimmed === "[object Object]" || trimmed === "" ? fallback : err;
+  }
+  if (err.detail) {
+    if (typeof err.detail === "string") {
+      const trimmed = err.detail.trim();
+      return trimmed === "[object Object]" || trimmed === "" ? fallback : err.detail;
+    }
+    if (Array.isArray(err.detail)) {
+      const msgs = err.detail
+        .map((d) => {
+          if (!d) return "";
+          if (typeof d === "string") return d;
+          if (typeof d === "object") {
+            if (d.msg) return d.msg;
+            if (d.message) return d.message;
+            try { return JSON.stringify(d); } catch (_) { return "Validation error"; }
+          }
+          return String(d);
+        })
+        .filter(Boolean);
+      return msgs.length > 0 ? msgs.join("; ") : fallback;
+    }
+    if (typeof err.detail === "object") {
+      if (err.detail.msg) return err.detail.msg;
+      if (err.detail.message) return err.detail.message;
+      try { return JSON.stringify(err.detail); } catch (_) { return fallback; }
+    }
+    return String(err.detail);
+  }
+  if (err instanceof Error || (typeof err === "object" && err.message)) {
+    if (err.message && err.message !== "[object Object]" && err.message.trim() !== "") {
+      return err.message;
+    }
+  }
+  return fallback;
+}
+
+/**
+ * Normalizes an assignment parameter into a complete assignment object with fallbacks
+ */
+function normalizeAssignmentParam(assignment, fallbackTitle, fallbackClassName) {
+  let asgnObj = {};
+  if (assignment && typeof assignment === "object") {
+    asgnObj = { ...assignment };
+  } else if (typeof assignment === "number" || (typeof assignment === "string" && !isNaN(Number(assignment)))) {
+    const numericId = parseInt(assignment, 10);
+    const found = (state.assignments || []).find((a) => a.id === numericId);
+    asgnObj = found ? { ...found } : { id: numericId };
+  } else if (typeof assignment === "string" && assignment.trim() !== "") {
+    asgnObj = { id: assignment.trim() };
+  }
+
+  // Fallbacks from extra arguments
+  if (fallbackTitle && typeof fallbackTitle === "string" && (!asgnObj.title || asgnObj.title === "undefined")) {
+    asgnObj.title = fallbackTitle;
+  }
+  if (fallbackClassName && typeof fallbackClassName === "string" && (!asgnObj.class_name || asgnObj.class_name === "undefined")) {
+    asgnObj.class_name = fallbackClassName;
+  }
+
+  // Normalizing id
+  if (asgnObj.id === undefined || asgnObj.id === null) {
+    if (asgnObj.assignment_id !== undefined && asgnObj.assignment_id !== null) {
+      asgnObj.id = asgnObj.assignment_id;
+    }
+  }
+
+  // If still incomplete, look up by id in state.assignments
+  if (asgnObj.id && (!asgnObj.title || !asgnObj.class_name)) {
+    const fromState = (state.assignments || []).find((a) => String(a.id) === String(asgnObj.id));
+    if (fromState) {
+      asgnObj.title = asgnObj.title || fromState.title;
+      asgnObj.class_id = asgnObj.class_id || fromState.class_id;
+      asgnObj.subject = asgnObj.subject || fromState.subject;
+      asgnObj.class_name = asgnObj.class_name || fromState.class_name;
+      asgnObj.max_marks = asgnObj.max_marks || fromState.max_marks;
+    }
+  }
+
+  // Normalizing title
+  const resolvedTitle = asgnObj.title || asgnObj.assignment_title || asgnObj.name;
+  asgnObj.title = (resolvedTitle && resolvedTitle !== "undefined") ? String(resolvedTitle) : "Assignment";
+
+  // Class / Subject resolution
+  if (asgnObj.class_id && !asgnObj.class_name) {
+    const foundClass = (state.classes || []).find((c) => String(c.id) === String(asgnObj.class_id));
+    if (foundClass && foundClass.name) {
+      asgnObj.class_name = foundClass.name;
+    }
+  }
+
+  const resolvedSubject = asgnObj.class_name || asgnObj.subject || asgnObj.subject_name || (state.activeSubject && state.activeSubject.name) || (state.activeClass && state.activeClass.name) || "General";
+  asgnObj.class_name = (resolvedSubject && resolvedSubject !== "undefined") ? String(resolvedSubject) : "General";
+
+  return asgnObj;
+}
+
+/**
  * Opens teacher submissions overview dialog for a specific assignment
  */
-async function openTeacherSubmissionsModal(assignment) {
-  state.currentGradingAssignment = assignment;
+async function openTeacherSubmissionsModal(assignment, maybeTitle, maybeClassName) {
+  const resolved = normalizeAssignmentParam(assignment, maybeTitle, maybeClassName);
+  state.currentGradingAssignment = resolved;
   state.currentGradingSubmissions = [];
   state.currentGradingIndex = 0;
   state.selectedSubmissionIds.clear();
@@ -9288,7 +10254,7 @@ async function openTeacherSubmissionsModal(assignment) {
   }
 
   if (elements.teacherSubmissionsAssignmentTitle) {
-    elements.teacherSubmissionsAssignmentTitle.textContent = `${assignment.title} • ${assignment.class_name || assignment.subject || "General"}`;
+    elements.teacherSubmissionsAssignmentTitle.textContent = `${resolved.title} • ${resolved.class_name}`;
   }
   if (elements.teacherSubmissionsCount) {
     elements.teacherSubmissionsCount.textContent = "Loading...";
@@ -9297,7 +10263,7 @@ async function openTeacherSubmissionsModal(assignment) {
     elements.teacherReleaseAllBtn.style.display = "none";
   }
   if (elements.teacherSubmissionsTableBody) {
-    elements.teacherSubmissionsTableBody.innerHTML = `<tr><td colspan="8" style="text-align:center; padding: 2rem; color: var(--text-muted);">Loading submissions...</td></tr>`;
+    elements.teacherSubmissionsTableBody.innerHTML = `<tr><td colspan="8" style="text-align:center; padding: 2rem; color: var(--text-muted);"><span class="loading-spinner" style="width:16px;height:16px;border-width:2px;display:inline-block;vertical-align:middle;margin-right:0.5rem;"></span> Loading submissions...</td></tr>`;
   }
   if (elements.teacherSubmissionsEmptyState) {
     elements.teacherSubmissionsEmptyState.style.display = "none";
@@ -9308,13 +10274,14 @@ async function openTeacherSubmissionsModal(assignment) {
   if (elements.teacherSubmissionsAlert) {
     elements.teacherSubmissionsAlert.style.display = "none";
     elements.teacherSubmissionsAlert.textContent = "";
+    elements.teacherSubmissionsAlert.className = "auth-alert";
   }
 
   if (elements.teacherSubmissionsModalBackdrop) {
     elements.teacherSubmissionsModalBackdrop.style.display = "flex";
   }
 
-  await fetchTeacherSubmissions(assignment);
+  await fetchTeacherSubmissions(resolved);
 }
 
 /**
@@ -9322,11 +10289,49 @@ async function openTeacherSubmissionsModal(assignment) {
  */
 async function fetchTeacherSubmissions(assignment) {
   const epoch = state.authEpoch;
+  const asgn = normalizeAssignmentParam(assignment || state.currentGradingAssignment);
+  state.currentGradingAssignment = asgn;
+
+  if (elements.teacherSubmissionsAssignmentTitle) {
+    elements.teacherSubmissionsAssignmentTitle.textContent = `${asgn.title} • ${asgn.class_name}`;
+  }
+
+  if (!asgn.id) {
+    if (elements.teacherSubmissionsCount) elements.teacherSubmissionsCount.textContent = "0";
+    if (elements.teacherSubmissionsTableContainer) elements.teacherSubmissionsTableContainer.style.display = "none";
+    if (elements.teacherSubmissionsEmptyState) elements.teacherSubmissionsEmptyState.style.display = "none";
+    if (elements.teacherSubmissionsAlert) {
+      elements.teacherSubmissionsAlert.className = "auth-alert error";
+      elements.teacherSubmissionsAlert.innerHTML = `<span>Invalid or missing assignment ID. Cannot load submissions.</span>`;
+      elements.teacherSubmissionsAlert.style.display = "block";
+    }
+    return;
+  }
+
+  // Reset alert & set loading states
+  if (elements.teacherSubmissionsAlert) {
+    elements.teacherSubmissionsAlert.style.display = "none";
+    elements.teacherSubmissionsAlert.textContent = "";
+    elements.teacherSubmissionsAlert.className = "auth-alert";
+  }
+  if (elements.teacherSubmissionsCount) {
+    elements.teacherSubmissionsCount.textContent = "Loading...";
+  }
+  if (elements.teacherSubmissionsTableContainer) {
+    elements.teacherSubmissionsTableContainer.style.display = "block";
+  }
+  if (elements.teacherSubmissionsEmptyState) {
+    elements.teacherSubmissionsEmptyState.style.display = "none";
+  }
+  if (elements.teacherSubmissionsTableBody) {
+    elements.teacherSubmissionsTableBody.innerHTML = `<tr><td colspan="8" style="text-align:center; padding: 2rem; color: var(--text-muted);"><span class="loading-spinner" style="width:16px;height:16px;border-width:2px;display:inline-block;vertical-align:middle;margin-right:0.5rem;"></span> Loading submissions...</td></tr>`;
+  }
+
   try {
-    const res = await fetch(`${API_ENDPOINTS.assignments}/${assignment.id}/submissions`, {
+    const res = await fetch(`${API_ENDPOINTS.assignments}/${asgn.id}/submissions`, {
       method: "GET",
       credentials: "same-origin",
-      headers: { Accept: "application/json" },
+      headers: getAuthHeaders(),
       signal: state.activeAbortController?.signal,
     });
     if (epoch !== state.authEpoch) return;
@@ -9339,10 +10344,14 @@ async function fetchTeacherSubmissions(assignment) {
 
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
-      throw new Error(err.detail || `HTTP ${res.status}`);
+      const errMsg = formatApiErrorMessage(err, `Failed to load submissions (HTTP ${res.status})`);
+      throw new Error(errMsg);
     }
 
-    const submissions = await res.json();
+    const rawData = await res.json();
+    const submissions = Array.isArray(rawData)
+      ? rawData
+      : (rawData && Array.isArray(rawData.submissions) ? rawData.submissions : []);
     state.currentGradingSubmissions = submissions;
 
     if (elements.teacherSubmissionsCount) {
@@ -9374,17 +10383,25 @@ async function fetchTeacherSubmissions(assignment) {
     if (elements.teacherSubmissionsTableContainer) {
       elements.teacherSubmissionsTableContainer.style.display = "none";
     }
+    if (elements.teacherSubmissionsEmptyState) {
+      elements.teacherSubmissionsEmptyState.style.display = "none";
+    }
+    if (elements.teacherSubmissionsCount) {
+      elements.teacherSubmissionsCount.textContent = "—";
+    }
     if (elements.teacherSubmissionsAlert) {
+      const displayMessage = formatApiErrorMessage(err, "Failed to load submissions.");
+      elements.teacherSubmissionsAlert.className = "auth-alert error";
       elements.teacherSubmissionsAlert.innerHTML = `
-        <div style="display:flex; justify-content:space-between; align-items:center; width:100%;">
-          <span>${escapeHtml(err.message || "Failed to load submissions.")}</span>
-          <button class="btn btn-secondary btn-xs" id="retryTeacherSubmissionsBtn" type="button">Retry</button>
+        <div style="display:flex; justify-content:space-between; align-items:center; width:100%; gap:0.75rem;">
+          <span style="flex:1;">${escapeHtml(displayMessage)}</span>
+          <button class="btn btn-secondary btn-xs" id="retryTeacherSubmissionsBtn" type="button" style="white-space:nowrap;">Retry</button>
         </div>
       `;
       elements.teacherSubmissionsAlert.style.display = "block";
       const retryBtn = document.getElementById("retryTeacherSubmissionsBtn");
       if (retryBtn) {
-        retryBtn.addEventListener("click", () => fetchTeacherSubmissions(assignment));
+        retryBtn.addEventListener("click", () => fetchTeacherSubmissions(asgn));
       }
     }
   }
@@ -9498,9 +10515,10 @@ function renderTeacherSubmissionsRoster() {
           ? `<strong>${sub.grade}</strong> / ${maxMarks}`
           : `<span style="color: var(--text-muted);">— / ${maxMarks}</span>`;
 
+      const assignmentId = (assignment && assignment.id) || sub.assignment_id;
       const downloadUrl =
         sub.download_url ||
-        `${API_BASE}/api/assignments/${assignment.id}/submissions/${sub.id}/download`;
+        `${API_BASE}/api/assignments/${assignmentId}/submissions/${sub.id}/download`;
 
       const isPdf = (sub.file_name || "").toLowerCase().endsWith(".pdf");
       const isDocx = (sub.file_name || "").toLowerCase().endsWith(".docx");
@@ -9596,11 +10614,42 @@ function renderTeacherSubmissionsRoster() {
 }
 
 /**
- * Closes teacher submissions overview dialog
+ * Closes teacher submissions overview dialog and completely resets state and UI
  */
 function closeTeacherSubmissionsModal() {
   if (elements.teacherSubmissionsModalBackdrop) {
     elements.teacherSubmissionsModalBackdrop.style.display = "none";
+  }
+  state.currentGradingAssignment = null;
+  state.currentGradingSubmissions = [];
+  state.selectedSubmissionIds.clear();
+
+  if (elements.teacherSubmissionsTableBody) {
+    elements.teacherSubmissionsTableBody.innerHTML = "";
+  }
+  if (elements.teacherSubmissionsAlert) {
+    elements.teacherSubmissionsAlert.style.display = "none";
+    elements.teacherSubmissionsAlert.textContent = "";
+    elements.teacherSubmissionsAlert.className = "auth-alert";
+  }
+  if (elements.teacherSubmissionsEmptyState) {
+    elements.teacherSubmissionsEmptyState.style.display = "none";
+  }
+  if (elements.teacherSubmissionsTableContainer) {
+    elements.teacherSubmissionsTableContainer.style.display = "block";
+  }
+  if (elements.teacherSubmissionsCount) {
+    elements.teacherSubmissionsCount.textContent = "0";
+  }
+  if (elements.teacherSelectAllSubmissions) {
+    elements.teacherSelectAllSubmissions.checked = false;
+    elements.teacherSelectAllSubmissions.indeterminate = false;
+  }
+  if (elements.teacherSelectedCountBanner) {
+    elements.teacherSelectedCountBanner.style.display = "none";
+  }
+  if (elements.teacherSelectedCount) {
+    elements.teacherSelectedCount.textContent = "0";
   }
 }
 
@@ -9870,6 +10919,94 @@ function openGradingWorkspace(index) {
     elements.gradingFeedbackInput.value = sub.feedback || "";
   }
 
+  // SpeedGrader V2: Version Switcher
+  if (elements.speedGraderVersionSelect) {
+    elements.speedGraderVersionSelect.innerHTML = `<option value="${sub.attempt_number || 1}">Attempt ${sub.attempt_number || 1} (Active)</option>`;
+    fetch(`${API_BASE}/api/submissions/${sub.id}/versions`, { credentials: "same-origin" })
+      .then((res) => res.ok ? res.json() : [])
+      .then((versions) => {
+        if (Array.isArray(versions) && versions.length > 0 && elements.speedGraderVersionSelect) {
+          elements.speedGraderVersionSelect.innerHTML = versions.map((v) => 
+            `<option value="${v.version_number}">${v.is_active ? `Attempt ${v.version_number} (Active)` : `Attempt ${v.version_number}`}</option>`
+          ).join("");
+          elements.speedGraderVersionSelect.value = String(sub.attempt_number || versions.find(v => v.is_active)?.version_number || 1);
+          
+          elements.speedGraderVersionSelect.onchange = (e) => {
+            const vNum = parseInt(e.target.value, 10);
+            const chosen = versions.find((v) => v.version_number === vNum);
+            if (chosen && !chosen.is_active) {
+              const vDownloadUrl =
+                chosen.download_url || `${API_BASE}/api/submissions/versions/${chosen.id}/download`;
+              if (elements.gradingPdfIframe) elements.gradingPdfIframe.src = vDownloadUrl;
+            } else {
+              if (elements.gradingPdfIframe) elements.gradingPdfIframe.src = previewUrl;
+            }
+          };
+        }
+      })
+      .catch((e) => console.log("SpeedGrader versions fetch error:", e));
+  }
+
+  // SpeedGrader V2: Physical Verification Status Banner
+  if (elements.gradingVerificationBanner) {
+    const isVerified = sub.verification_status === "VERIFIED";
+    const isRequired = sub.verification_status && sub.verification_status !== "NOT_REQUIRED";
+    if (isRequired) {
+      elements.gradingVerificationBanner.style.display = "flex";
+      if (elements.gradingVerificationStatusText) {
+        elements.gradingVerificationStatusText.textContent = isVerified ? "Lab Verification: Verified" : "Lab Verification: Pending Sign-off";
+        elements.gradingVerificationStatusText.style.color = isVerified ? "#15803d" : "#1e3a8a";
+      }
+      if (elements.btnSpeedGraderVerifyNow) {
+        elements.btnSpeedGraderVerifyNow.textContent = isVerified ? "Verified" : "Sign Off";
+        elements.btnSpeedGraderVerifyNow.disabled = isVerified;
+        elements.btnSpeedGraderVerifyNow.onclick = async () => {
+          try {
+            const res = await fetch(`${API_BASE}/api/submissions/${sub.id}/verify`, {
+              method: "POST",
+              credentials: "same-origin",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ notes: "Signed off in SpeedGrader" }),
+            });
+            if (!res.ok) throw new Error("Failed to verify submission");
+            sub.verification_status = "VERIFIED";
+            elements.gradingVerificationStatusText.textContent = "Lab Verification: Verified";
+            elements.gradingVerificationStatusText.style.color = "#15803d";
+            elements.btnSpeedGraderVerifyNow.textContent = "Verified";
+            elements.btnSpeedGraderVerifyNow.disabled = true;
+            showToast("Physical notebook verified!", "success");
+            renderTeacherSubmissionsRoster();
+          } catch (err) {
+            showToast(err.message || "Failed to verify", "error");
+          }
+        };
+      }
+    } else {
+      elements.gradingVerificationBanner.style.display = "none";
+    }
+  }
+
+  // SpeedGrader V2: Quick Feedback Tags
+  state.selectedFeedbackTags.clear();
+  if (elements.speedGraderTagsList) {
+    const tagButtons = elements.speedGraderTagsList.querySelectorAll(".btn-feedback-tag");
+    tagButtons.forEach((btn) => {
+      btn.className = "btn btn-xs btn-outline-secondary btn-feedback-tag";
+      btn.onclick = () => {
+        const tagText = btn.getAttribute("data-tag");
+        if (!tagText) return;
+        state.selectedFeedbackTags.add(tagText);
+        btn.className = "btn btn-xs btn-primary btn-feedback-tag";
+        if (elements.gradingFeedbackInput) {
+          const cur = elements.gradingFeedbackInput.value.trim();
+          if (!cur.includes(tagText)) {
+            elements.gradingFeedbackInput.value = cur ? `${cur}\n${tagText}` : tagText;
+          }
+        }
+      };
+    });
+  }
+
   // Preview Handling: PDF vs Fallback
   const assignmentId = (assignment && assignment.id) || sub.assignment_id;
   const previewUrl =
@@ -10135,6 +11272,7 @@ async function saveGrade(advanceNext = false) {
   }
 
   try {
+    const feedbackTagsList = Array.from(state.selectedFeedbackTags || []);
     const res = await fetch(`${API_ENDPOINTS.assignments}/${assignment.id}/submissions/${sub.id}/grade`, {
       method: "PUT",
       credentials: "same-origin",
@@ -10147,6 +11285,22 @@ async function saveGrade(advanceNext = false) {
         feedback: feedback.length > 0 ? feedback : null,
       }),
     });
+
+    // Also synchronize to V2 evaluation service
+    fetch(`${API_BASE}/api/submissions/${sub.id}/grade`, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify({
+        marks: marks,
+        feedback: feedback.length > 0 ? feedback : null,
+        feedback_tags: feedbackTagsList,
+        action: "DRAFT",
+      }),
+    }).catch(() => {});
 
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
@@ -10331,7 +11485,7 @@ async function confirmSingleRelease(targetSubId = null) {
     const res = await fetch(`${API_ENDPOINTS.assignments}/${assignmentId}/submissions/${subId}/release`, {
       method: "POST",
       credentials: "same-origin",
-      headers: { Accept: "application/json" },
+      headers: getAuthHeaders(),
       signal: state.activeAbortController?.signal,
     });
     if (epoch !== state.authEpoch) return;
@@ -10544,7 +11698,10 @@ function triggerFileDownload(blob, filename) {
  */
 async function handleExportCsv() {
   const assignment = state.currentGradingAssignment;
-  if (!assignment) return;
+  if (!assignment || !assignment.id) {
+    showToast("No active assignment to export.", "warning");
+    return;
+  }
 
   const btn = elements.teacherExportCsvBtn;
   const originalHtml = btn ? btn.innerHTML : "";
@@ -10561,7 +11718,8 @@ async function handleExportCsv() {
 
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
-      throw new Error(err.detail || `Export failed with HTTP ${res.status}`);
+      const msg = formatApiErrorMessage(err, `Export failed with HTTP ${res.status}`);
+      throw new Error(msg);
     }
 
     let filename = `${assignment.title || "assignment"}_submissions.csv`;
@@ -10576,7 +11734,8 @@ async function handleExportCsv() {
     showToast("CSV export downloaded successfully!", "success");
   } catch (err) {
     console.error("CSV export error:", err);
-    showToast(err.message || "Failed to export CSV.", "error");
+    const msg = formatApiErrorMessage(err, "Failed to export CSV.");
+    showToast(msg, "error");
   } finally {
     if (btn) {
       btn.disabled = false;
@@ -10590,7 +11749,10 @@ async function handleExportCsv() {
  */
 async function handleDownloadZip() {
   const assignment = state.currentGradingAssignment;
-  if (!assignment) return;
+  if (!assignment || !assignment.id) {
+    showToast("No active assignment to download.", "warning");
+    return;
+  }
 
   const btn = elements.teacherDownloadZipBtn;
   const originalHtml = btn ? btn.innerHTML : "";
@@ -10607,7 +11769,8 @@ async function handleDownloadZip() {
 
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
-      throw new Error(err.detail || `Download failed with HTTP ${res.status}`);
+      const msg = formatApiErrorMessage(err, `Download failed with HTTP ${res.status}`);
+      throw new Error(msg);
     }
 
     let filename = `${assignment.title || "assignment"}_submissions.zip`;
@@ -10622,7 +11785,8 @@ async function handleDownloadZip() {
     showToast("Submissions ZIP downloaded successfully!", "success");
   } catch (err) {
     console.error("ZIP download error:", err);
-    showToast(err.message || "Failed to download ZIP.", "error");
+    const msg = formatApiErrorMessage(err, "Failed to download ZIP.");
+    showToast(msg, "error");
   } finally {
     if (btn) {
       btn.disabled = false;
@@ -11389,7 +12553,7 @@ async function handleArchiveSemester(semesterId) {
     const res = await fetch(`${API_ENDPOINTS.semesters}/${semesterId}/archive`, {
       method: "PUT",
       credentials: "same-origin",
-      headers: { Accept: "application/json" },
+      headers: getAuthHeaders(),
       signal: state.activeAbortController?.signal,
     });
     if (epoch !== state.authEpoch) return;
@@ -11413,7 +12577,7 @@ async function handleFinalizeSemester(semesterId) {
     const res = await fetch(`${API_ENDPOINTS.semesters}/${semesterId}/finalize`, {
       method: "PUT",
       credentials: "same-origin",
-      headers: { Accept: "application/json" },
+      headers: getAuthHeaders(),
       signal: state.activeAbortController?.signal,
     });
     if (epoch !== state.authEpoch) return;
@@ -11442,7 +12606,7 @@ async function handleDeleteSemester(semesterId, semName) {
     const res = await fetch(`${API_ENDPOINTS.semesters}/${semesterId}`, {
       method: "DELETE",
       credentials: "same-origin",
-      headers: { Accept: "application/json" },
+      headers: getAuthHeaders(),
       signal: state.activeAbortController?.signal,
     });
     if (epoch !== state.authEpoch) return;
@@ -11559,7 +12723,7 @@ async function renderSubjectDetailView() {
       const res = await fetch(`${API_ENDPOINTS.classes}/${subjectId}`, {
         method: "GET",
         credentials: "same-origin",
-        headers: { Accept: "application/json" },
+        headers: getAuthHeaders(),
       });
       if (res.ok) {
         subject = await res.json();
@@ -11651,7 +12815,7 @@ async function renderSubjectDetailView() {
         const perfRes = await fetch(`${API_ENDPOINTS.semesters}/${semId}/subjects/${subject.id}/performance`, {
           method: "GET",
           credentials: "same-origin",
-          headers: { Accept: "application/json" },
+          headers: getAuthHeaders(),
         });
         if (perfRes.ok) {
           perfData = await perfRes.json();
@@ -11841,7 +13005,7 @@ async function renderSubjectDetailView() {
     const res = await fetch(`${API_ENDPOINTS.assignments}?class_id=${subject.id}`, {
       method: "GET",
       credentials: "same-origin",
-      headers: { Accept: "application/json" },
+      headers: getAuthHeaders(),
       signal: state.activeAbortController?.signal,
     });
     if (epoch !== state.authEpoch) return;
@@ -11897,7 +13061,9 @@ async function renderSubjectDetailView() {
         }
 
         // Student-specific presentation
-        const mySub = state.mySubmissions ? state.mySubmissions[as.id] : null;
+        const mySub = (state.mySubmissions && (state.mySubmissions[as.id] || state.mySubmissions[String(as.id)]))
+          || (Array.isArray(state.submissionsData) && state.submissionsData.find(s => s.assignment_id === as.id || s.assignment_id === String(as.id)))
+          || null;
         let myStatusBadge = `<span class="submission-pill status-unsubmitted">Not Submitted</span>`;
         let actionBtn = `
           <button class="btn btn-primary btn-sm" onclick="openSubmitWorkModal({ id: ${as.id}, title: '${escapeHtml(as.title)}', class_name: '${escapeHtml(subject.name)}' })">
@@ -11906,25 +13072,52 @@ async function renderSubjectDetailView() {
         `;
 
         if (mySub) {
-          if (mySub.status === "graded" && mySub.grade_released) {
-            myStatusBadge = `<span class="submission-pill status-graded">Graded: ${mySub.grade}/${as.max_marks || 100}</span>`;
-          } else if (mySub.status === "graded") {
-            myStatusBadge = `<span class="submission-pill status-submitted">Pending Review</span>`;
-          } else {
-            myStatusBadge = `<span class="submission-pill status-submitted">Submitted</span>`;
+          const resubAllowed = Boolean(mySub.resubmission_allowed || mySub.submission_status === "RETURNED");
+          let isResubExpired = false;
+          if (resubAllowed && mySub.resubmission_deadline) {
+            isResubExpired = new Date(mySub.resubmission_deadline).getTime() < Date.now();
           }
-          actionBtn = `
-            <button class="btn btn-secondary btn-sm" onclick="openViewSubmissionModal({ id: ${as.id}, title: '${escapeHtml(as.title)}', class_name: '${escapeHtml(subject.name)}' }, state.mySubmissions[${as.id}])">
-              View Work
-            </button>
-          `;
+
+          const isGraded = mySub.submission_status === "GRADED" || mySub.status === "graded" || mySub.status === "released";
+          const isReleased = Boolean(mySub.grade_released || mySub.grading_status === "RELEASED" || mySub.status === "released");
+
+          if (resubAllowed && !isResubExpired) {
+            myStatusBadge = `<span class="submission-pill status-resubmit">↻ Needs Resubmission</span>`;
+            actionBtn = `
+              <button class="btn btn-warning btn-sm" onclick="openSubmitWorkModal({ id: ${as.id}, title: '${escapeHtml(as.title)}', class_name: '${escapeHtml(subject.name)}' }, state.mySubmissions ? (state.mySubmissions[${as.id}] || state.mySubmissions['${as.id}']) : null)">
+                Resubmit Work
+              </button>
+            `;
+          } else if (isGraded && isReleased) {
+            const score = (mySub.grade !== null && mySub.grade !== undefined) ? mySub.grade : (mySub.effective_score !== null && mySub.effective_score !== undefined ? mySub.effective_score : "");
+            myStatusBadge = `<span class="submission-pill status-graded">✓ Graded: ${score}/${as.max_marks || 100}</span>`;
+            actionBtn = `
+              <button class="btn btn-secondary btn-sm" onclick="openViewSubmissionModal({ id: ${as.id}, title: '${escapeHtml(as.title)}', class_name: '${escapeHtml(subject.name)}' }, state.mySubmissions ? (state.mySubmissions[${as.id}] || state.mySubmissions['${as.id}']) : null)">
+                View Grade
+              </button>
+            `;
+          } else if (isGraded && !isReleased) {
+            myStatusBadge = `<span class="submission-pill status-submitted">Pending Review</span>`;
+            actionBtn = `
+              <button class="btn btn-secondary btn-sm" onclick="openViewSubmissionModal({ id: ${as.id}, title: '${escapeHtml(as.title)}', class_name: '${escapeHtml(subject.name)}' }, state.mySubmissions ? (state.mySubmissions[${as.id}] || state.mySubmissions['${as.id}']) : null)">
+                View Submission
+              </button>
+            `;
+          } else {
+            myStatusBadge = `<span class="submission-pill status-submitted">✓ Submitted</span>`;
+            actionBtn = `
+              <button class="btn btn-secondary btn-sm" onclick="openViewSubmissionModal({ id: ${as.id}, title: '${escapeHtml(as.title)}', class_name: '${escapeHtml(subject.name)}' }, state.mySubmissions ? (state.mySubmissions[${as.id}] || state.mySubmissions['${as.id}']) : null)">
+                View Submission
+              </button>
+            `;
+          }
         }
 
         return `
           <tr>
             <td style="color: #64748b; font-weight: 500;">${idx + 1}</td>
             <td style="font-weight: 600; color: #1e293b;">
-              <span style="cursor: pointer;" onclick="${mySub ? `openViewSubmissionModal({ id: ${as.id}, title: '${escapeHtml(as.title)}', class_name: '${escapeHtml(subject.name)}' }, state.mySubmissions[${as.id}])` : `openSubmitWorkModal({ id: ${as.id}, title: '${escapeHtml(as.title)}', class_name: '${escapeHtml(subject.name)}' })`}">${escapeHtml(as.title)}</span>
+              <span style="cursor: pointer;" onclick="${mySub ? `openViewSubmissionModal({ id: ${as.id}, title: '${escapeHtml(as.title)}', class_name: '${escapeHtml(subject.name)}' }, state.mySubmissions ? (state.mySubmissions[${as.id}] || state.mySubmissions['${as.id}']) : null)` : `openSubmitWorkModal({ id: ${as.id}, title: '${escapeHtml(as.title)}', class_name: '${escapeHtml(subject.name)}' })`}">${escapeHtml(as.title)}</span>
             </td>
             <td><span class="type-pill">${escapeHtml(typeLabel)}</span></td>
             <td style="color: #475569; font-weight: 500;">${dueDateFormatted}</td>
@@ -12037,7 +13230,7 @@ async function renderSemesterReport(semesterId) {
     const res = await fetch(`${API_ENDPOINTS.semesters}/${semId}/report`, {
       method: "GET",
       credentials: "same-origin",
-      headers: { Accept: "application/json" },
+      headers: getAuthHeaders(),
       signal: state.activeAbortController?.signal,
     });
     if (epoch !== state.authEpoch) return;
@@ -12487,4 +13680,569 @@ function renderTeacherAlerts(alerts) {
   html += `</div>`;
   elements.analyticsAlertsContainer.innerHTML = html;
   elements.analyticsAlertsContainer.style.display = "block";
+}
+
+
+
+// ==========================================================================
+// V2 QUICK SIGN GRID
+// ==========================================================================
+
+async function loadQuickSignPageView() {
+  if (!state.currentUser || state.currentUser.role !== "teacher") {
+    showToast("Quick Sign Grid is only available for teachers.", "error");
+    navigateToView("dashboard");
+    return;
+  }
+
+  // Populate Classes dropdown
+  if (!state.classes || state.classes.length === 0) {
+    await fetchClasses();
+  }
+
+  if (elements.quickSignClassFilter) {
+    const prevVal = elements.quickSignClassFilter.value;
+    elements.quickSignClassFilter.innerHTML = '<option value="">Select Class...</option>' +
+      (state.classes || []).map((c) => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join("");
+    if (prevVal && (state.classes || []).some((c) => String(c.id) === String(prevVal))) {
+      elements.quickSignClassFilter.value = prevVal;
+    } else if (state.classes && state.classes.length > 0) {
+      elements.quickSignClassFilter.value = String(state.classes[0].id);
+    }
+  }
+
+  await handleQuickSignClassChange();
+}
+
+async function handleQuickSignClassChange() {
+  const classId = elements.quickSignClassFilter ? elements.quickSignClassFilter.value : "";
+  if (!classId) {
+    if (elements.quickSignTableBody) {
+      elements.quickSignTableBody.innerHTML = `<tr><td colspan="8" class="p-8 text-center text-neutral-400">Select a class above to load the Quick Sign Grid roster</td></tr>`;
+    }
+    return;
+  }
+
+  // Populate assignments for this class
+  if (elements.quickSignAssignmentFilter) {
+    const classAssignments = (state.assignments || []).filter((a) => String(a.class_id) === String(classId));
+    elements.quickSignAssignmentFilter.innerHTML = '<option value="">All Assignments</option>' +
+      classAssignments.map((a) => `<option value="${a.id}">${escapeHtml(a.title)}</option>`).join("");
+  }
+
+  await fetchQuickSignGrid();
+}
+
+async function fetchQuickSignGrid() {
+  const classId = elements.quickSignClassFilter ? elements.quickSignClassFilter.value : "";
+  if (!classId) return;
+
+  const assignmentId = elements.quickSignAssignmentFilter ? elements.quickSignAssignmentFilter.value : "";
+  const status = elements.quickSignStatusFilter ? elements.quickSignStatusFilter.value : "";
+  const search = elements.quickSignSearchInput ? elements.quickSignSearchInput.value.trim() : "";
+
+  try {
+    const url = API_ENDPOINTS.verification.grid(classId, assignmentId, status);
+    const res = await fetch(url, { credentials: "same-origin" });
+    if (!res.ok) throw new Error("Failed to load quick sign grid");
+    const data = await res.json();
+    state.quickSignGridData = data;
+    state.quickSignSelectedSubIds.clear();
+    updateQuickSignBulkButton();
+    renderQuickSignGrid(data, search);
+  } catch (err) {
+    console.error("fetchQuickSignGrid error:", err);
+    if (elements.quickSignTableBody) {
+      elements.quickSignTableBody.innerHTML = `<tr><td colspan="8" class="p-8 text-center text-red-500">Failed to load roster data: ${escapeHtml(err.message)}</td></tr>`;
+    }
+  }
+}
+
+function updateQuickSignBulkButton() {
+  const count = state.quickSignSelectedSubIds.size;
+  if (elements.bulkVerifyBtnText) {
+    elements.bulkVerifyBtnText.textContent = `Sign Selected (${count})`;
+  }
+  if (elements.btnBulkVerifySelected) {
+    elements.btnBulkVerifySelected.disabled = count === 0;
+  }
+}
+
+function renderQuickSignGrid(items, search = "") {
+  if (!elements.quickSignTableBody) return;
+
+  const s = (search || "").trim().toLowerCase();
+  const visibleItems = s
+    ? (items || []).filter((item) =>
+        [item.student_name, item.student_email, item.assignment_title].some(
+          (v) => (v || "").toLowerCase().includes(s)
+        )
+      )
+    : items;
+
+  if (!visibleItems || visibleItems.length === 0) {
+    elements.quickSignTableBody.innerHTML = `<tr><td colspan="8" class="p-8 text-center text-neutral-400">No submissions found matching criteria</td></tr>`;
+    return;
+  }
+
+  let html = "";
+  for (const item of visibleItems) {
+    const isPending = item.verification_status === "PENDING";
+    const isVerified = item.verification_status === "VERIFIED";
+    const isChecked = state.quickSignSelectedSubIds.has(item.submission_id);
+
+    let statusBadge = "";
+    if (isVerified) {
+      statusBadge = '<span class="submission-pill status-released">✓ Verified</span>';
+    } else if (isPending) {
+      statusBadge = '<span class="submission-pill status-graded-draft">Pending Sign-off</span>';
+    } else {
+      statusBadge = '<span class="submission-pill status-ungraded">Not Required</span>';
+    }
+
+    let gradeDisplay = "Ungraded";
+    if (item.effective_score !== null && item.effective_score !== undefined) {
+      gradeDisplay = item.grading_status === "DRAFT"
+        ? `<span style="font-style:italic; color:#64748b;">${item.effective_score} (Draft)</span>`
+        : `<span style="font-weight:600; color:#15803d;">${item.effective_score}</span>`;
+    }
+
+    let actionBtn = "";
+    if (isPending) {
+      actionBtn = `<button type="button" class="btn btn-xs btn-primary btn-quick-sign" data-sub-id="${item.submission_id}">Sign Off</button>`;
+    } else if (isVerified) {
+      actionBtn = `<button type="button" class="btn btn-xs btn-outline-danger btn-quick-undo" data-sub-id="${item.submission_id}">Undo</button>`;
+    } else {
+      actionBtn = `<span class="text-xs text-neutral-400">—</span>`;
+    }
+
+    html += `
+      <tr class="hover:bg-neutral-50 transition-colors">
+        <td class="p-4 text-center">
+          <input type="checkbox" class="quick-sign-row-checkbox rounded border-neutral-300" 
+                 data-sub-id="${item.submission_id}" 
+                 ${!isPending ? "disabled" : ""} 
+                 ${isChecked ? "checked" : ""}>
+        </td>
+        <td class="p-4">
+          <div class="font-medium text-neutral-900">${escapeHtml(item.student_name)}</div>
+          <div class="text-xs text-neutral-500">${escapeHtml(item.student_email)}</div>
+        </td>
+        <td class="p-4">
+          <div class="font-medium text-neutral-800">${escapeHtml(item.assignment_title)}</div>
+          <div class="text-xs text-neutral-500">${escapeHtml(item.unit || "General")}</div>
+        </td>
+        <td class="p-4">
+          <span class="text-xs font-semibold px-2 py-0.5 rounded bg-neutral-100 text-neutral-700">Attempt ${item.attempt_number || 1}</span>
+        </td>
+        <td class="p-4 text-neutral-600 text-xs">
+          ${formatDisplayDateTime(item.submitted_at)}
+        </td>
+        <td class="p-4">
+          ${statusBadge}
+        </td>
+        <td class="p-4 text-xs font-medium">
+          ${gradeDisplay}
+        </td>
+        <td class="p-4 text-right">
+          ${actionBtn}
+        </td>
+      </tr>
+    `;
+  }
+
+  elements.quickSignTableBody.innerHTML = html;
+
+  // Bind checkbox changes
+  elements.quickSignTableBody.querySelectorAll(".quick-sign-row-checkbox").forEach((cb) => {
+    cb.addEventListener("change", (e) => {
+      const subId = parseInt(e.target.dataset.subId, 10);
+      if (e.target.checked) {
+        state.quickSignSelectedSubIds.add(subId);
+      } else {
+        state.quickSignSelectedSubIds.delete(subId);
+      }
+      updateQuickSignBulkButton();
+    });
+  });
+
+  // Bind single sign buttons
+  elements.quickSignTableBody.querySelectorAll(".btn-quick-sign").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const subId = parseInt(btn.dataset.subId, 10);
+      singleSignSubmission(subId);
+    });
+  });
+
+  // Bind undo verification buttons
+  elements.quickSignTableBody.querySelectorAll(".btn-quick-undo").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const subId = parseInt(btn.dataset.subId, 10);
+      singleUndoSubmission(subId);
+    });
+  });
+}
+
+async function singleSignSubmission(subId) {
+  try {
+    const res = await fetch(API_ENDPOINTS.verification.verify(subId), {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ notes: "Signed via Quick Sign Grid" }),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || "Verification failed");
+    }
+    showToast("Submission verified successfully!", "success");
+    await fetchQuickSignGrid();
+  } catch (err) {
+    showToast(err.message || "Failed to verify submission", "error");
+  }
+}
+
+async function singleUndoSubmission(subId) {
+  const reason = prompt("Enter audit reason for revoking verification (minimum 5 characters):");
+  if (reason === null) return;
+  if (!reason.trim() || reason.trim().length < 5) {
+    showToast("Audit reason must be at least 5 characters long.", "error");
+    return;
+  }
+
+  try {
+    const res = await fetch(API_ENDPOINTS.verification.revoke(subId), {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ reason: reason.trim() }),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || "Revocation failed");
+    }
+    showToast("Verification revoked.", "info");
+    await fetchQuickSignGrid();
+  } catch (err) {
+    showToast(err.message || "Failed to revoke verification", "error");
+  }
+}
+
+async function handleBulkVerifySelected() {
+  if (state.quickSignSelectedSubIds.size === 0) return;
+  const ids = Array.from(state.quickSignSelectedSubIds);
+
+  try {
+    const res = await fetch(API_ENDPOINTS.verification.bulkVerify, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        submission_ids: ids,
+        notes: "Bulk sign-off via Quick Sign Grid",
+      }),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || "Bulk sign failed");
+    }
+    const result = await res.json();
+    showToast(`Bulk verified ${result.verified_count} submissions!`, "success");
+    state.quickSignSelectedSubIds.clear();
+    await fetchQuickSignGrid();
+  } catch (err) {
+    showToast(err.message || "Failed to bulk verify", "error");
+  }
+}
+
+function handleExportGradebookCsv() {
+  const classId = elements.quickSignClassFilter ? elements.quickSignClassFilter.value : "";
+  if (!classId) {
+    showToast("Please select a class first.", "error");
+    return;
+  }
+  window.open(API_ENDPOINTS.gradingV2.gradebookExport(classId), "_blank");
+}
+
+// ==========================================================================
+// V2 RESOURCES HUB
+// ==========================================================================
+
+async function loadResourcesPageView() {
+  if (!state.classes || state.classes.length === 0) {
+    await fetchClasses();
+  }
+
+  if (elements.resourceClassFilter) {
+    const prevVal = elements.resourceClassFilter.value;
+    elements.resourceClassFilter.innerHTML = '<option value="">Select Class...</option>' +
+      (state.classes || []).map((c) => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join("");
+    if (prevVal && (state.classes || []).some((c) => String(c.id) === String(prevVal))) {
+      elements.resourceClassFilter.value = prevVal;
+    } else if (state.classes && state.classes.length > 0) {
+      elements.resourceClassFilter.value = String(state.classes[0].id);
+    }
+  }
+
+  // Show/hide Upload Resource button depending on user role
+  if (elements.btnOpenUploadResourceModal) {
+    elements.btnOpenUploadResourceModal.style.display = (state.currentUser?.role === "teacher") ? "inline-flex" : "none";
+  }
+
+  await fetchResourcesForCurrentClass();
+}
+
+async function fetchResourcesForCurrentClass() {
+  const classId = elements.resourceClassFilter ? elements.resourceClassFilter.value : "";
+  if (!classId) {
+    if (elements.resourcesListContainer) {
+      elements.resourcesListContainer.innerHTML = `
+        <div class="col-span-full py-12 text-center text-neutral-400">
+          <p class="text-base font-medium">Please select a class above to view course materials</p>
+        </div>`;
+    }
+    return;
+  }
+
+  try {
+    const url = API_ENDPOINTS.resources.classResources(classId, state.activeResourceCategory);
+    const res = await fetch(url, { credentials: "same-origin" });
+    if (!res.ok) throw new Error("Failed to load resources");
+    const data = await res.json();
+    state.resourcesData = data;
+    renderFilteredResources();
+  } catch (err) {
+    console.error("fetchResources error:", err);
+    if (elements.resourcesListContainer) {
+      elements.resourcesListContainer.innerHTML = `
+        <div class="col-span-full py-12 text-center text-red-500">
+          <p>Failed to load resources: ${escapeHtml(err.message)}</p>
+        </div>`;
+    }
+  }
+}
+
+function renderFilteredResources() {
+  if (!elements.resourcesListContainer) return;
+  const search = elements.resourceSearchInput ? elements.resourceSearchInput.value.toLowerCase().trim() : "";
+  const filtered = (state.resourcesData || []).filter((r) => {
+    if (state.activeResourceCategory && r.category !== state.activeResourceCategory) return false;
+    if (search) {
+      const matchTitle = (r.title || "").toLowerCase().includes(search);
+      const matchDesc = (r.description || "").toLowerCase().includes(search);
+      if (!matchTitle && !matchDesc) return false;
+    }
+    return true;
+  });
+
+  if (filtered.length === 0) {
+    elements.resourcesListContainer.innerHTML = `
+      <div class="col-span-full py-12 text-center text-neutral-400">
+        <svg class="mx-auto mb-3 opacity-40" width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+          <path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"></path>
+          <path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"></path>
+        </svg>
+        <p class="text-base font-medium">No course resources found</p>
+      </div>`;
+    return;
+  }
+
+  const categoryColorMap = {
+    "Syllabus": "bg-blue-50 text-blue-800 border-blue-200",
+    "Lab Manual": "bg-purple-50 text-purple-800 border-purple-200",
+    "Lecture Notes": "bg-emerald-50 text-emerald-800 border-emerald-200",
+    "Reference": "bg-amber-50 text-amber-800 border-amber-200",
+  };
+
+  let html = "";
+  for (const item of filtered) {
+    const badgeClass = categoryColorMap[item.category] || "bg-neutral-50 text-neutral-700 border-neutral-200";
+    const isTeacher = state.currentUser?.role === "teacher";
+    const downloadHref = item.file_path ? (item.download_url || `${API_BASE}/api/resources/${item.id}/download`) : (item.external_url || "#");
+    const isExternal = Boolean(!item.file_path && item.external_url);
+
+    html += `
+      <div class="card p-5 shadow-sm border border-neutral-200 rounded-xl bg-white flex flex-col justify-between">
+        <div>
+          <div class="flex items-center justify-between mb-3">
+            <span class="px-2.5 py-1 text-xs font-semibold rounded-full border ${badgeClass}">
+              ${escapeHtml(item.category || "General")}
+            </span>
+            <span class="text-xs text-neutral-400">${item.file_size ? formatBytes(item.file_size) : (isExternal ? "External Link" : "")}</span>
+          </div>
+          <h3 class="text-base font-bold text-neutral-900 mb-1">${escapeHtml(item.title)}</h3>
+          ${item.description ? `<p class="text-sm text-neutral-600 mb-4">${escapeHtml(item.description)}</p>` : '<div class="mb-4"></div>'}
+        </div>
+        <div class="pt-3 border-t border-neutral-100 flex items-center justify-between">
+          <span class="text-xs text-neutral-400">${formatDisplayDate(item.created_at)}</span>
+          <div class="flex items-center gap-2">
+            ${isTeacher ? `
+              <button class="btn btn-xs btn-outline-danger btn-delete-resource" data-resource-id="${item.id}" title="Delete material">
+                Delete
+              </button>` : ""}
+            <a href="${downloadHref}" target="_blank" rel="noopener" download class="btn btn-xs btn-primary flex items-center gap-1.5">
+              ${isExternal ? "Open Link ↗" : "Download"}
+            </a>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  elements.resourcesListContainer.innerHTML = html;
+
+  // Bind delete buttons
+  elements.resourcesListContainer.querySelectorAll(".btn-delete-resource").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const rId = parseInt(btn.dataset.resourceId, 10);
+      deleteResource(rId);
+    });
+  });
+}
+
+async function deleteResource(resourceId) {
+  if (!confirm("Are you sure you want to delete this course resource?")) return;
+  try {
+    const res = await fetch(`${API_BASE}/api/resources/${resourceId}`, {
+      method: "DELETE",
+      credentials: "same-origin",
+    });
+    if (!res.ok) throw new Error("Failed to delete resource");
+    showToast("Resource deleted successfully.", "info");
+    await fetchResourcesForCurrentClass();
+  } catch (err) {
+    showToast(err.message || "Failed to delete resource", "error");
+  }
+}
+
+function handleResourceCategoryTabClick(targetBtn) {
+  const cat = targetBtn.getAttribute("data-category") || "";
+  state.activeResourceCategory = cat;
+
+  if (elements.resourceCategoryTabs) {
+    elements.resourceCategoryTabs.querySelectorAll("button").forEach((btn) => {
+      if ((btn.getAttribute("data-category") || "") === cat) {
+        btn.className = "px-3 py-1.5 text-xs font-semibold rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200";
+      } else {
+        btn.className = "px-3 py-1.5 text-xs font-semibold rounded-lg bg-neutral-100 text-neutral-700 hover:bg-neutral-200";
+      }
+    });
+  }
+
+  renderFilteredResources();
+}
+
+function openUploadResourceModal() {
+  if (elements.resourceTargetClass) {
+    elements.resourceTargetClass.innerHTML = (state.classes || []).map((c) =>
+      `<option value="${c.id}">${escapeHtml(c.name)}</option>`
+    ).join("");
+    if (elements.resourceClassFilter && elements.resourceClassFilter.value) {
+      elements.resourceTargetClass.value = elements.resourceClassFilter.value;
+    }
+  }
+
+  if (elements.uploadResourceForm) elements.uploadResourceForm.reset();
+  if (elements.uploadResourceAlert) {
+    elements.uploadResourceAlert.style.display = "none";
+    elements.uploadResourceAlert.textContent = "";
+  }
+  switchResourceType("file");
+
+  if (elements.uploadResourceModalBackdrop) {
+    elements.uploadResourceModalBackdrop.style.display = "flex";
+  }
+}
+
+function closeUploadResourceModal() {
+  if (elements.uploadResourceModalBackdrop) {
+    elements.uploadResourceModalBackdrop.style.display = "none";
+  }
+}
+
+function switchResourceType(type) {
+  if (type === "url") {
+    if (elements.btnResourceTypeUrl) elements.btnResourceTypeUrl.className = "btn btn-xs btn-primary";
+    if (elements.btnResourceTypeFile) elements.btnResourceTypeFile.className = "btn btn-xs btn-secondary";
+    if (elements.resourceUrlSection) elements.resourceUrlSection.style.display = "block";
+    if (elements.resourceFileSection) elements.resourceFileSection.style.display = "none";
+  } else {
+    if (elements.btnResourceTypeFile) elements.btnResourceTypeFile.className = "btn btn-xs btn-primary";
+    if (elements.btnResourceTypeUrl) elements.btnResourceTypeUrl.className = "btn btn-xs btn-secondary";
+    if (elements.resourceFileSection) elements.resourceFileSection.style.display = "block";
+    if (elements.resourceUrlSection) elements.resourceUrlSection.style.display = "none";
+  }
+}
+
+async function handleUploadResourceSubmit(e) {
+  e.preventDefault();
+  const classId = elements.resourceTargetClass ? elements.resourceTargetClass.value : "";
+  const title = elements.resourceTitleInput ? elements.resourceTitleInput.value.trim() : "";
+  const category = elements.resourceCategoryInput ? elements.resourceCategoryInput.value : "Lecture Notes";
+  const desc = elements.resourceDescInput ? elements.resourceDescInput.value.trim() : "";
+
+  if (!classId || !title) {
+    if (elements.uploadResourceAlert) {
+      elements.uploadResourceAlert.textContent = "Please fill in class and title.";
+      elements.uploadResourceAlert.style.display = "block";
+    }
+    return;
+  }
+
+  const formData = new FormData();
+  formData.append("title", title);
+  formData.append("category", category);
+  if (desc) formData.append("description", desc);
+
+  const isFileMode = elements.resourceFileSection && elements.resourceFileSection.style.display !== "none";
+  if (isFileMode) {
+    if (!elements.resourceFileInput.files || !elements.resourceFileInput.files[0]) {
+      if (elements.uploadResourceAlert) {
+        elements.uploadResourceAlert.textContent = "Please select a file to upload.";
+        elements.uploadResourceAlert.style.display = "block";
+      }
+      return;
+    }
+    formData.append("file", elements.resourceFileInput.files[0]);
+  } else {
+    const url = elements.resourceUrlInput ? elements.resourceUrlInput.value.trim() : "";
+    if (!url) {
+      if (elements.uploadResourceAlert) {
+        elements.uploadResourceAlert.textContent = "Please provide an external URL.";
+        elements.uploadResourceAlert.style.display = "block";
+      }
+      return;
+    }
+    formData.append("external_url", url);
+  }
+
+  if (elements.btnSubmitUploadResource) elements.btnSubmitUploadResource.disabled = true;
+  if (elements.uploadResourceSpinner) elements.uploadResourceSpinner.style.display = "inline-block";
+  if (elements.uploadResourceBtnText) elements.uploadResourceBtnText.textContent = "Uploading...";
+
+  try {
+    const res = await fetch(`${API_BASE}/api/classes/${classId}/resources`, {
+      method: "POST",
+      credentials: "same-origin",
+      body: formData,
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || "Upload failed");
+    }
+    showToast("Material uploaded successfully!", "success");
+    closeUploadResourceModal();
+    if (elements.resourceClassFilter) elements.resourceClassFilter.value = classId;
+    await fetchResourcesForCurrentClass();
+  } catch (err) {
+    if (elements.uploadResourceAlert) {
+      elements.uploadResourceAlert.textContent = err.message || "Failed to upload resource.";
+      elements.uploadResourceAlert.style.display = "block";
+    }
+    showToast(err.message || "Failed to upload resource", "error");
+  } finally {
+    if (elements.btnSubmitUploadResource) elements.btnSubmitUploadResource.disabled = false;
+    if (elements.uploadResourceSpinner) elements.uploadResourceSpinner.style.display = "none";
+    if (elements.uploadResourceBtnText) elements.uploadResourceBtnText.textContent = "Upload Material";
+  }
 }

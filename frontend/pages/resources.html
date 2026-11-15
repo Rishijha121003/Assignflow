@@ -1,0 +1,57 @@
+<!-- Resources Hub Page View -->
+<div id="resourcesView" class="page-view" style="display: none;">
+  <div class="page-header flex justify-between items-center mb-6">
+    <div>
+      <h1 class="page-title text-2xl font-bold tracking-tight text-neutral-900">Resources Hub</h1>
+      <p class="text-sm text-neutral-500 mt-1">Access course materials, lab manuals, syllabus, and lecture notes</p>
+    </div>
+    <div class="flex gap-3">
+      <button class="btn btn-primary flex items-center gap-2" id="btnOpenUploadResourceModal" data-role="teacher">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="12" y1="5" x2="12" y2="19"></line>
+          <line x1="5" y1="12" x2="19" y2="12"></line>
+        </svg>
+        <span>Upload Resource</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- Resource Filters & Controls -->
+  <div class="card p-4 mb-6 shadow-sm border border-neutral-200 rounded-xl bg-white">
+    <div class="flex flex-wrap gap-4 items-center justify-between">
+      <div class="flex flex-wrap gap-3 items-center flex-1">
+        <div class="form-group mb-0 min-w-[200px]">
+          <select id="resourceClassFilter" class="form-select text-sm py-2 px-3 border border-neutral-300 rounded-lg w-full">
+            <option value="">Select Class...</option>
+          </select>
+        </div>
+        <div class="search-input-wrapper relative flex-1 max-w-xs">
+          <input type="text" id="resourceSearchInput" class="form-input text-sm pl-9 pr-3 py-2 border border-neutral-300 rounded-lg w-full" placeholder="Search resources...">
+          <svg class="absolute left-3 top-2.5 text-neutral-400" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="11" cy="11" r="8"></circle>
+            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+          </svg>
+        </div>
+      </div>
+      <div class="flex gap-1 overflow-x-auto" id="resourceCategoryTabs">
+        <button class="px-3 py-1.5 text-xs font-semibold rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200" data-category="">All</button>
+        <button class="px-3 py-1.5 text-xs font-semibold rounded-lg bg-neutral-100 text-neutral-700 hover:bg-neutral-200" data-category="Syllabus">Syllabus</button>
+        <button class="px-3 py-1.5 text-xs font-semibold rounded-lg bg-neutral-100 text-neutral-700 hover:bg-neutral-200" data-category="Lab Manual">Lab Manual</button>
+        <button class="px-3 py-1.5 text-xs font-semibold rounded-lg bg-neutral-100 text-neutral-700 hover:bg-neutral-200" data-category="Lecture Notes">Lecture Notes</button>
+        <button class="px-3 py-1.5 text-xs font-semibold rounded-lg bg-neutral-100 text-neutral-700 hover:bg-neutral-200" data-category="Reference">Reference</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Resources List / Grid Container -->
+  <div id="resourcesListContainer" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+    <!-- Populated by app.js -->
+    <div class="col-span-full py-12 text-center text-neutral-400">
+      <svg class="mx-auto mb-3 opacity-40" width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+        <path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"></path>
+        <path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"></path>
+      </svg>
+      <p class="text-base font-medium">Please select a class to view course resources</p>
+    </div>
+  </div>
+</div>
