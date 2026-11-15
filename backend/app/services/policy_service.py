@@ -1,0 +1,137 @@
+import logging
+from typing import Optional
+from sqlalchemy.orm import Session
+
+from app.models.assignment import Assignment
+from app.models.policy import ClassPolicy
+from app.schemas.policy import EffectivePolicy
+
+logger = logging.getLogger("assignflow.policy")
+
+
+def get_or_create_class_policy(db: Session, class_id: int) -> ClassPolicy:
+    """Retrieves or creates default ClassPolicy for a class.
+
+    Only call this on write paths (e.g. policy PUT under an ownership check).
+    Read paths must use get_class_policy instead.
+    """
+    policy = db.query(ClassPolicy).filter(ClassPolicy.class_id == class_id).first()
+    if not policy:
+        policy = ClassPolicy(
+            class_id=class_id,
+            require_physical_sign=False,
+            block_grading_until_verified=False,
+            allow_late=True,
+            grace_period_minutes=0,
+            late_penalty_percent=0.00,
+            resubmission_policy="approval_only",
+            show_public_leaderboard=False,
+            leaderboard_top_n=10,
+        )
+        db.add(policy)
+        db.commit()
+        db.refresh(policy)
+    return policy
+
+
+def get_class_policy(db: Session, class_id: int) -> Optional[ClassPolicy]:
+    """Read-only lookup of the class policy. Never creates rows."""
+    return db.query(ClassPolicy).filter(ClassPolicy.class_id == class_id).first()
+
+
+def resolve_effective_policy(
+    db: Session,
+    assignment_id: Optional[int] = None,
+    class_id: Optional[int] = None,
+) -> EffectivePolicy:
+    """
+    Computes the effective academic policy for an assignment by resolving
+    hierarchical precedence:
+    1. Assignment-level override (if not NULL)
+    2. Class-level policy default (if present)
+    3. System defaults
+    """
+    assignment = None
+    if assignment_id:
+        assignment = db.query(Assignment).filter(Assignment.id == assignment_id).first()
+        if assignment and assignment.class_id:
+            class_id = assignment.class_id
+
+    class_policy = None
+    if class_id:
+        # Read-only resolution: policy rows are created only by the policy PUT,
+        # never as a side effect of reads.
+        class_policy = get_class_policy(db, class_id)
+
+    # Defaults
+    cp_require_physical_sign = class_policy.require_physical_sign if class_policy else False
+    cp_block_grading = class_policy.block_grading_until_verified if class_policy else False
+    cp_allow_late = class_policy.allow_late if class_policy else True
+    cp_grace_period = class_policy.grace_period_minutes if class_policy else 0
+    cp_late_penalty = float(class_policy.late_penalty_percent) if class_policy else 0.0
+    cp_resubmission = class_policy.resubmission_policy if class_policy else "approval_only"
+    cp_show_public_leaderboard = class_policy.show_public_leaderboard if class_policy else False
+    cp_leaderboard_top_n = class_policy.leaderboard_top_n if class_policy else 10
+
+    # Overrides
+    if assignment and assignment.override_require_physical_sign is not None:
+        eff_require_physical_sign = assignment.override_require_physical_sign
+        src_require_physical_sign = "assignment_override"
+    else:
+        eff_require_physical_sign = cp_require_physical_sign
+        src_require_physical_sign = "class_policy"
+
+    if assignment and assignment.override_block_grading_until_verified is not None:
+        eff_block_grading = assignment.override_block_grading_until_verified
+        src_block_grading = "assignment_override"
+    else:
+        eff_block_grading = cp_block_grading
+        src_block_grading = "class_policy"
+
+    if assignment and assignment.override_allow_late is not None:
+        eff_allow_late = assignment.override_allow_late
+        src_allow_late = "assignment_override"
+    else:
+        eff_allow_late = cp_allow_late
+        src_allow_late = "class_policy"
+
+    if assignment and assignment.override_grace_period_minutes is not None:
+        eff_grace_period = assignment.override_grace_period_minutes
+        src_grace_period = "assignment_override"
+    else:
+        eff_grace_period = cp_grace_period
+        src_grace_period = "class_policy"
+
+    if assignment and assignment.override_late_penalty_percent is not None:
+        eff_late_penalty = float(assignment.override_late_penalty_percent)
+        src_late_penalty = "assignment_override"
+    else:
+        eff_late_penalty = cp_late_penalty
+        src_late_penalty = "class_policy"
+
+    if assignment and assignment.override_resubmission_policy is not None:
+        eff_resubmission = assignment.override_resubmission_policy
+        src_resubmission = "assignment_override"
+    else:
+        eff_resubmission = cp_resubmission
+        src_resubmission = "class_policy"
+
+    return EffectivePolicy(
+        assignment_id=assignment_id,
+        class_id=class_id,
+        require_physical_sign=eff_require_physical_sign,
+        block_grading_until_verified=eff_block_grading,
+        allow_late=eff_allow_late,
+        grace_period_minutes=eff_grace_period,
+        late_penalty_percent=eff_late_penalty,
+        resubmission_policy=eff_resubmission,
+        show_public_leaderboard=cp_show_public_leaderboard,
+        leaderboard_top_n=cp_leaderboard_top_n,
+        source_require_physical_sign=src_require_physical_sign,
+        source_block_grading_until_verified=src_block_grading,
+        source_allow_late=src_allow_late,
+        source_grace_period_minutes=src_grace_period,
+        source_late_penalty_percent=src_late_penalty,
+        source_resubmission_policy=src_resubmission,
+    )
+

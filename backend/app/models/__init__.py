@@ -8,6 +8,16 @@ from app.models.correction import GradeCorrection, SubmissionHistory
 from app.models.reevaluation import ReevaluationRequest
 from app.models.notification import Notification, NotificationPreference
 from app.models.finalization import FinalizedResult
+from app.models.policy import ClassPolicy
+from app.models.resource import ClassResource
+from app.models.submission_version import (
+    SubmissionVersion,
+    VerificationEvent,
+    Grade,
+    GradeReleaseEvent,
+    ExtensionAuditEvent,
+    UploadStagingLease,
+)
 
 __all__ = [
     "Assignment",
@@ -24,4 +34,12 @@ __all__ = [
     "Notification",
     "NotificationPreference",
     "FinalizedResult",
+    "ClassPolicy",
+    "ClassResource",
+    "SubmissionVersion",
+    "VerificationEvent",
+    "Grade",
+    "GradeReleaseEvent",
+    "ExtensionAuditEvent",
+    "UploadStagingLease",
 ]

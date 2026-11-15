@@ -63,6 +63,8 @@ class Class(Base):
     assignments = relationship("Assignment", back_populates="classroom", cascade="all, delete-orphan")
     enrollments = relationship("ClassEnrollment", back_populates="classroom", cascade="all, delete-orphan")
     subjects = relationship("Subject", back_populates="classroom", cascade="all, delete-orphan")
+    policy = relationship("ClassPolicy", uselist=False, back_populates="classroom", cascade="all, delete-orphan")
+    resources = relationship("ClassResource", back_populates="classroom", cascade="all, delete-orphan")
 
     def __repr__(self) -> str:
         return f"<Class(id={self.id}, name='{self.name}', join_code='{self.join_code}', teacher_id={self.teacher_id}, semester_id={self.semester_id})>"

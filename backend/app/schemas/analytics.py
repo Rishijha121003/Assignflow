@@ -68,6 +68,10 @@ class LeaderboardResponse(BaseModel):
     subject: str
     total_participants: int
     leaderboard: List[LeaderboardEntry]
+    is_public: bool = False
+    my_rank: Optional[int] = None
+    my_percentage: Optional[float] = None
+    cohort_size: Optional[int] = None
 
 
 class GradeDistribution(BaseModel):

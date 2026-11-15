@@ -27,6 +27,8 @@ class Settings(BaseSettings):
     STORAGE_DIR: Optional[Path] = None
     UPLOAD_DIR: Path = BASE_DIR / "backend" / "app" / "uploads" / "assignments"
     SUBMISSIONS_UPLOAD_DIR: Path = BASE_DIR / "backend" / "app" / "uploads" / "submissions"
+    STAGING_UPLOAD_DIR: Path = BASE_DIR / "backend" / "app" / "uploads" / "staging"
+    RESOURCES_UPLOAD_DIR: Path = BASE_DIR / "backend" / "app" / "uploads" / "resources"
     MAX_UPLOAD_SIZE_MB: int = 10
 
     # Email / SMTP configuration (configurable provider with safe fallback)
@@ -62,6 +64,8 @@ class Settings(BaseSettings):
 
         self.UPLOAD_DIR = Path(self.UPLOAD_DIR).resolve()
         self.SUBMISSIONS_UPLOAD_DIR = Path(self.SUBMISSIONS_UPLOAD_DIR).resolve()
+        self.STAGING_UPLOAD_DIR = Path(self.STAGING_UPLOAD_DIR).resolve()
+        self.RESOURCES_UPLOAD_DIR = Path(self.RESOURCES_UPLOAD_DIR).resolve()
 
         env = self.ENVIRONMENT.lower()
         if env in ("production", "staging"):
@@ -79,3 +83,5 @@ settings = Settings()
 # Ensure uploads directories exist on startup
 settings.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 settings.SUBMISSIONS_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+settings.STAGING_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+settings.RESOURCES_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)

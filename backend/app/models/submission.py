@@ -26,6 +26,9 @@ class Submission(Base):
         UniqueConstraint("assignment_id", "student_id", name="uq_assignment_student"),
         CheckConstraint("grade IS NULL OR grade >= 0", name="chk_grade_positive"),
         CheckConstraint("status IN ('submitted', 'graded', 'released')", name="chk_submission_status"),
+        CheckConstraint("submission_status IN ('NOT_SUBMITTED', 'SUBMITTED', 'RETURNED', 'GRADED')", name="chk_v2_submission_status"),
+        CheckConstraint("verification_status IN ('NOT_REQUIRED', 'PENDING', 'VERIFIED')", name="chk_v2_verification_status"),
+        CheckConstraint("grading_status IN ('UNGRADED', 'DRAFT', 'RELEASED')", name="chk_v2_grading_status"),
         {"schema": "assignflow"},
     )
 
@@ -68,10 +71,34 @@ class Submission(Base):
     resubmission_note = Column(Text, nullable=True)
     attempt_number = Column(Integer, default=1, nullable=False)
 
+    # V2 Independent Status & Dual-Pointer Fields
+    active_version_id = Column(
+        Integer,
+        ForeignKey("assignflow.submission_versions.id", ondelete="SET NULL", use_alter=True, name="fk_submission_active_version"),
+        nullable=True,
+        index=True,
+    )
+    published_grade_id = Column(
+        Integer,
+        ForeignKey("assignflow.grades.id", ondelete="SET NULL", use_alter=True, name="fk_submission_published_grade"),
+        nullable=True,
+        index=True,
+    )
+    submission_status = Column(String(30), default="NOT_SUBMITTED", nullable=False)
+    verification_status = Column(String(30), default="NOT_REQUIRED", nullable=False)
+    grading_status = Column(String(30), default="UNGRADED", nullable=False)
+
     # Relationships
     assignment = relationship("Assignment", back_populates="submissions")
     student = relationship("User", foreign_keys=[student_id], backref="submissions")
     grader = relationship("User", foreign_keys=[graded_by_id])
+
+    active_version = relationship("SubmissionVersion", foreign_keys=[active_version_id], post_update=True)
+    published_grade = relationship("Grade", foreign_keys=[published_grade_id], post_update=True)
+    versions = relationship("SubmissionVersion", foreign_keys="[SubmissionVersion.submission_id]", back_populates="submission", cascade="all, delete-orphan")
+    grades = relationship("Grade", foreign_keys="[Grade.submission_id]", back_populates="submission", cascade="all, delete-orphan")
+    verification_events = relationship("VerificationEvent", foreign_keys="[VerificationEvent.submission_id]", back_populates="submission", cascade="all, delete-orphan")
+    release_events = relationship("GradeReleaseEvent", foreign_keys="[GradeReleaseEvent.submission_id]", back_populates="submission", cascade="all, delete-orphan")
 
     @property
     def student_name(self) -> str:

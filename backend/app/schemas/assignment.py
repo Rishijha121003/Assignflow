@@ -21,6 +21,14 @@ class AssignmentBase(BaseModel):
     late_penalty_percent: float = Field(default=0.0, ge=0.0, le=100.0, description="Percentage deduction for late submission")
     resubmission_policy: str = Field(default="approval_only", max_length=50, description="Policy: until_due or approval_only")
 
+    # V2 Assignment Policy Overrides (None = Inherit from ClassPolicy)
+    override_require_physical_sign: Optional[bool] = Field(None, description="Assignment-level override for physical sign requirement")
+    override_block_grading_until_verified: Optional[bool] = Field(None, description="Assignment-level override to block grading until verified")
+    override_allow_late: Optional[bool] = Field(None, description="Assignment-level override for late submissions")
+    override_grace_period_minutes: Optional[int] = Field(None, ge=0, description="Assignment-level override for grace period")
+    override_late_penalty_percent: Optional[float] = Field(None, ge=0.0, le=100.0, description="Assignment-level override for late penalty")
+    override_resubmission_policy: Optional[str] = Field(None, max_length=50, description="Assignment-level override for resubmission policy")
+
 
 class AssignmentCreate(AssignmentBase):
     """Schema for incoming POST request to create an assignment (when submitted as JSON)."""
@@ -44,6 +52,12 @@ class AssignmentUpdate(BaseModel):
     allow_late: Optional[bool] = None
     late_penalty_percent: Optional[float] = Field(None, ge=0.0, le=100.0)
     resubmission_policy: Optional[str] = Field(None, max_length=50)
+    override_require_physical_sign: Optional[bool] = None
+    override_block_grading_until_verified: Optional[bool] = None
+    override_allow_late: Optional[bool] = None
+    override_grace_period_minutes: Optional[int] = Field(None, ge=0)
+    override_late_penalty_percent: Optional[float] = Field(None, ge=0.0, le=100.0)
+    override_resubmission_policy: Optional[str] = Field(None, max_length=50)
 
 
 class AssignmentResponse(AssignmentBase):

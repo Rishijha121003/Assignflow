@@ -27,6 +27,14 @@ class Assignment(Base):
     allow_late = Column(Boolean, nullable=False, default=True)
     late_penalty_percent = Column(Float, nullable=False, default=0.0)
 
+    # V2 Policy Overrides (NULL indicates inherit from ClassPolicy)
+    override_require_physical_sign = Column(Boolean, nullable=True)
+    override_block_grading_until_verified = Column(Boolean, nullable=True)
+    override_allow_late = Column(Boolean, nullable=True)
+    override_grace_period_minutes = Column(Integer, nullable=True)
+    override_late_penalty_percent = Column(Float, nullable=True)
+    override_resubmission_policy = Column(String(50), nullable=True)
+
     # Author/Teacher association
     created_by_id = Column(
         Integer,

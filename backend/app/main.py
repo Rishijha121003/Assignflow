@@ -1,3 +1,4 @@
+import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 from fastapi import FastAPI, Request, status
@@ -17,6 +18,14 @@ from app.api.semesters import router as semesters_router
 from app.api.workflow import router as workflow_router
 from app.api.analytics import router as analytics_router
 from app.api.notifications import router as notifications_router
+from app.api.policies import router as policies_router
+from app.api.resources import router as resources_router
+from app.api.verification import router as verification_router
+from app.api.grading import router as grading_router
+from app.db.session import SessionLocal
+from app.services.storage_service import cleanup_expired_staging_leases
+
+logger = logging.getLogger("assignflow")
 
 # Path to the frontend directory
 FRONTEND_DIR = Path(__file__).resolve().parent.parent.parent / "frontend"
@@ -26,13 +35,25 @@ FRONTEND_DIR = Path(__file__).resolve().parent.parent.parent / "frontend"
 async def lifespan(app: FastAPI):
     # Startup validation: verify production settings are secure
     settings.validate_production_settings()
+    # Crash recovery: purge staged uploads left over from previous runs.
+    # Never block startup if the janitor itself fails.
+    try:
+        db = SessionLocal()
+        try:
+            cleaned = cleanup_expired_staging_leases(db)
+            if cleaned:
+                logger.info("Staging janitor removed %d expired staged upload(s).", cleaned)
+        finally:
+            db.close()
+    except Exception:
+        logger.exception("Staging lease cleanup failed during startup; continuing anyway.")
     yield
 
 
 app = FastAPI(
     title=settings.PROJECT_NAME,
     description="Assignment Management Platform for College Teachers and Students",
-    version="0.3.0",
+    version="0.4.0",
     debug=settings.DEBUG,
     lifespan=lifespan,
 )
@@ -96,6 +117,10 @@ app.include_router(semesters_router, prefix="/api")
 app.include_router(workflow_router, prefix="/api")
 app.include_router(analytics_router, prefix="/api")
 app.include_router(notifications_router, prefix="/api")
+app.include_router(policies_router, prefix="/api")
+app.include_router(resources_router, prefix="/api")
+app.include_router(verification_router, prefix="/api")
+app.include_router(grading_router, prefix="/api")
 
 # Serve frontend static assets (CSS, JS) if frontend directory exists
 if FRONTEND_DIR.exists():
@@ -122,5 +147,8 @@ if FRONTEND_DIR.exists():
         """Serves the frontend entry point index.html."""
         index_file = FRONTEND_DIR / "index.html"
         if index_file.exists():
-            return FileResponse(index_file)
+            return FileResponse(
+                index_file,
+                headers={"Cache-Control": "no-cache, must-revalidate"},
+            )
         return {"message": "AssignFlow API is running. Frontend index.html not found."}

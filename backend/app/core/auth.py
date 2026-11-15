@@ -1,4 +1,4 @@
-from typing import List, Optional
+from typing import List, Optional, TYPE_CHECKING
 from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
@@ -6,6 +6,10 @@ from app.core.config import settings
 from app.core.security import decode_access_token
 from app.db.session import get_db
 from app.models.user import User
+from app.models.classroom import Class
+
+if TYPE_CHECKING:
+    from app.models.assignment import Assignment
 
 
 def extract_token_from_request(request: Request) -> Optional[str]:
@@ -102,3 +106,35 @@ def require_role(allowed_roles: List[str]):
 require_teacher = require_role(["teacher"])
 require_student = require_role(["student"])
 require_authenticated = get_current_user
+
+
+def require_class_teacher(db: Session, class_id: int, teacher: User) -> Class:
+    """
+    Verifies that the given teacher owns the specified class.
+    Raises HTTP 403 Forbidden otherwise; mirrors the ownership check already
+    used by the class gradebook export.
+    """
+    cls = db.query(Class).filter(Class.id == class_id, Class.teacher_id == teacher.id).first()
+    if not cls:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied: You do not own this class.",
+        )
+    return cls
+
+
+def require_assignment_teacher(db: Session, assignment: "Assignment", teacher: User) -> None:
+    """
+    Verifies that the teacher may manage the given assignment: either they
+    created it, or they own the class the assignment belongs to.
+    Raises HTTP 403 Forbidden otherwise.
+    """
+    if getattr(assignment, "created_by_id", None) == teacher.id:
+        return
+    if assignment.class_id:
+        require_class_teacher(db, assignment.class_id, teacher)
+        return
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Access denied: You do not have permission to manage this assignment.",
+    )
