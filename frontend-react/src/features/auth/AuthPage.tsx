@@ -84,6 +84,45 @@ function useIsDesktop() {
   return isDesktop;
 }
 
+function AssignFlowLogoMark() {
+  return (
+    <span className="inline-flex items-center gap-2">
+      <svg
+        width="28"
+        height="28"
+        viewBox="0 0 32 32"
+        fill="none"
+        aria-hidden="true"
+        className="shrink-0"
+      >
+        <rect width="32" height="32" rx="8" fill="#1B4D6B" />
+        <path
+          d="M6 21C10 17.5 13.5 23 18 19.5C21.5 16.8 24 18 26 16.5"
+          stroke="#A8C9E8"
+          strokeWidth="2.4"
+          strokeLinecap="round"
+        />
+        <path
+          d="M11 15.5L16 8.5L21 15.5"
+          stroke="#FFFFFF"
+          strokeWidth="2.4"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+        <path
+          d="M13 13.5H19"
+          stroke="#E5B869"
+          strokeWidth="2.2"
+          strokeLinecap="round"
+        />
+      </svg>
+      <span className="af-auth-display text-[16px] font-extrabold tracking-[-0.025em] text-[#1B4D6B]">
+        AssignFlow
+      </span>
+    </span>
+  );
+}
+
 export function AuthPage() {
   const [mode, setMode] = useState<"register" | "login">("register");
   const [serverError, setServerError] = useState<string | null>(null);
@@ -136,7 +175,7 @@ export function AuthPage() {
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="relative min-h-screen w-full bg-gradient-to-br from-[#DCE8F8] via-[#E6EFFA] to-[#D4E3F6] flex items-center justify-center p-4 sm:p-6 lg:p-8 overflow-hidden">
+      <div className="af-auth-font relative min-h-screen w-full antialiased bg-gradient-to-br from-[#DCE8F8] via-[#E6EFFA] to-[#D4E3F6] flex items-center justify-center p-4 sm:p-6 lg:p-8 overflow-hidden">
         {/* Outer Wave Backdrop Illustrations */}
         <div aria-hidden="true" className="pointer-events-none fixed inset-0 overflow-hidden">
           {/* Top-left layered wave */}
@@ -209,9 +248,7 @@ export function AuthPage() {
         >
           {/* Mobile Header & Segmented Switcher */}
           <header className="lg:hidden px-6 pt-5 pb-4 flex items-center justify-between gap-4 border-b border-slate-200/70 bg-[#F4F7FA]">
-            <span className="text-base font-extrabold tracking-tight text-[#1B4D6B]">
-              AssignFlow
-            </span>
+            <AssignFlowLogoMark />
 
             <div
               className="relative grid grid-cols-2 rounded-lg bg-[#E3ECF5] p-1"
@@ -300,18 +337,16 @@ export function AuthPage() {
                 </div>
               ) : null}
 
-              <motion.div variants={formItemVariants} className="mb-5 text-center">
-                <div className="hidden lg:inline-flex items-center gap-2 mb-3">
-                  <span className="flex h-7 w-7 items-center justify-center rounded-md bg-[#1B4D6B] text-white font-bold text-xs shadow-2xs">
-                    A
-                  </span>
-                  <span className="text-sm font-extrabold tracking-tight text-[#1B4D6B]">
-                    AssignFlow
-                  </span>
+              <motion.div variants={formItemVariants} className="mb-6 text-center">
+                <div className="hidden lg:inline-flex mb-3.5">
+                  <AssignFlowLogoMark />
                 </div>
-                <h1 className="text-xl font-bold text-slate-900 tracking-tight">
+                <h1 className="af-auth-display text-[28px] font-bold text-[#0F2437] tracking-[-0.025em] leading-[1.15]">
                   Create your account
                 </h1>
+                <p className="mt-1.5 text-[13px] font-normal text-slate-500 leading-relaxed">
+                  Start managing classes, submissions, and grades.
+                </p>
               </motion.div>
 
               <form
@@ -319,8 +354,8 @@ export function AuthPage() {
                 className="flex flex-col gap-3.5"
                 noValidate
               >
-                <motion.div variants={formItemVariants} className="flex flex-col gap-1">
-                  <label htmlFor="register-full-name" className="text-xs font-medium text-slate-600">
+                <motion.div variants={formItemVariants} className="flex flex-col gap-1.5">
+                  <label htmlFor="register-full-name" className="text-xs font-semibold tracking-[0.01em] text-[#1B3A52]">
                     Full Name
                   </label>
                   <input
@@ -330,7 +365,7 @@ export function AuthPage() {
                     placeholder="Dr. Jane Foster"
                     tabIndex={isRegister ? 0 : -1}
                     aria-invalid={Boolean(registerForm.formState.errors.full_name) || undefined}
-                    className={`h-10 w-full rounded-md border bg-white px-3 text-sm text-slate-900 placeholder:text-slate-400 outline-none transition-colors ${
+                    className={`h-10 w-full rounded-md border bg-white px-3 text-sm font-medium text-[#0F2437] placeholder:font-normal placeholder:text-slate-400 outline-none transition-colors ${
                       registerForm.formState.errors.full_name
                         ? "border-red-400 focus:ring-3 focus:ring-red-500/15"
                         : "border-slate-300 focus:border-[#3B6E8C] focus:ring-3 focus:ring-[#3B6E8C]/15"
@@ -344,8 +379,8 @@ export function AuthPage() {
                   ) : null}
                 </motion.div>
 
-                <motion.div variants={formItemVariants} className="flex flex-col gap-1">
-                  <label htmlFor="register-email" className="text-xs font-medium text-slate-600">
+                <motion.div variants={formItemVariants} className="flex flex-col gap-1.5">
+                  <label htmlFor="register-email" className="text-xs font-semibold tracking-[0.01em] text-[#1B3A52]">
                     Email Address
                   </label>
                   <input
@@ -355,7 +390,7 @@ export function AuthPage() {
                     placeholder="name@college.edu"
                     tabIndex={isRegister ? 0 : -1}
                     aria-invalid={Boolean(registerForm.formState.errors.email) || undefined}
-                    className={`h-10 w-full rounded-md border bg-white px-3 text-sm text-slate-900 placeholder:text-slate-400 outline-none transition-colors ${
+                    className={`h-10 w-full rounded-md border bg-white px-3 text-sm font-medium text-[#0F2437] placeholder:font-normal placeholder:text-slate-400 outline-none transition-colors ${
                       registerForm.formState.errors.email
                         ? "border-red-400 focus:ring-3 focus:ring-red-500/15"
                         : "border-slate-300 focus:border-[#3B6E8C] focus:ring-3 focus:ring-[#3B6E8C]/15"
@@ -369,8 +404,8 @@ export function AuthPage() {
                   ) : null}
                 </motion.div>
 
-                <motion.div variants={formItemVariants} className="flex flex-col gap-1">
-                  <label htmlFor="register-password" className="text-xs font-medium text-slate-600">
+                <motion.div variants={formItemVariants} className="flex flex-col gap-1.5">
+                  <label htmlFor="register-password" className="text-xs font-semibold tracking-[0.01em] text-[#1B3A52]">
                     Password
                   </label>
                   <div className="relative">
@@ -381,7 +416,7 @@ export function AuthPage() {
                       placeholder="Minimum 6 characters"
                       tabIndex={isRegister ? 0 : -1}
                       aria-invalid={Boolean(registerForm.formState.errors.password) || undefined}
-                      className={`h-10 w-full rounded-md border bg-white pl-3 pr-9 text-sm text-slate-900 placeholder:text-slate-400 outline-none transition-colors ${
+                      className={`h-10 w-full rounded-md border bg-white pl-3 pr-9 text-sm font-medium text-[#0F2437] placeholder:font-normal placeholder:text-slate-400 outline-none transition-colors ${
                         registerForm.formState.errors.password
                           ? "border-red-400 focus:ring-3 focus:ring-red-500/15"
                           : "border-slate-300 focus:border-[#3B6E8C] focus:ring-3 focus:ring-[#3B6E8C]/15"
@@ -543,18 +578,16 @@ export function AuthPage() {
                 </div>
               ) : null}
 
-              <motion.div variants={formItemVariants} className="mb-6 text-center">
-                <div className="hidden lg:inline-flex items-center gap-2 mb-3">
-                  <span className="flex h-7 w-7 items-center justify-center rounded-md bg-[#1B4D6B] text-white font-bold text-xs shadow-2xs">
-                    A
-                  </span>
-                  <span className="text-sm font-extrabold tracking-tight text-[#1B4D6B]">
-                    AssignFlow
-                  </span>
+              <motion.div variants={formItemVariants} className="mb-7 text-center">
+                <div className="hidden lg:inline-flex mb-3.5">
+                  <AssignFlowLogoMark />
                 </div>
-                <h1 className="text-xl font-bold text-slate-900 tracking-tight uppercase">
+                <h1 className="af-auth-display text-[28px] font-bold text-[#0F2437] tracking-[-0.025em] leading-[1.15]">
                   Welcome back
                 </h1>
+                <p className="mt-1.5 text-[13px] font-normal text-slate-500 leading-relaxed">
+                  Sign in to continue to your AssignFlow workspace.
+                </p>
               </motion.div>
 
               <form
@@ -562,8 +595,8 @@ export function AuthPage() {
                 className="flex flex-col gap-4"
                 noValidate
               >
-                <motion.div variants={formItemVariants} className="flex flex-col gap-1">
-                  <label htmlFor="login-email" className="text-xs font-medium text-slate-600">
+                <motion.div variants={formItemVariants} className="flex flex-col gap-1.5">
+                  <label htmlFor="login-email" className="text-xs font-semibold tracking-[0.01em] text-[#1B3A52]">
                     Email Address
                   </label>
                   <input
@@ -573,7 +606,7 @@ export function AuthPage() {
                     placeholder="name@college.edu"
                     tabIndex={isLogin ? 0 : -1}
                     aria-invalid={Boolean(loginForm.formState.errors.email) || undefined}
-                    className={`h-10 w-full rounded-md border bg-white px-3 text-sm text-slate-900 placeholder:text-slate-400 outline-none transition-colors ${
+                    className={`h-10 w-full rounded-md border bg-white px-3 text-sm font-medium text-[#0F2437] placeholder:font-normal placeholder:text-slate-400 outline-none transition-colors ${
                       loginForm.formState.errors.email
                         ? "border-red-400 focus:ring-3 focus:ring-red-500/15"
                         : "border-slate-300 focus:border-[#3B6E8C] focus:ring-3 focus:ring-[#3B6E8C]/15"
@@ -587,8 +620,8 @@ export function AuthPage() {
                   ) : null}
                 </motion.div>
 
-                <motion.div variants={formItemVariants} className="flex flex-col gap-1">
-                  <label htmlFor="login-password" className="text-xs font-medium text-slate-600">
+                <motion.div variants={formItemVariants} className="flex flex-col gap-1.5">
+                  <label htmlFor="login-password" className="text-xs font-semibold tracking-[0.01em] text-[#1B3A52]">
                     Password
                   </label>
                   <div className="relative">
@@ -599,7 +632,7 @@ export function AuthPage() {
                       placeholder="Enter your password"
                       tabIndex={isLogin ? 0 : -1}
                       aria-invalid={Boolean(loginForm.formState.errors.password) || undefined}
-                      className={`h-10 w-full rounded-md border bg-white pl-3 pr-9 text-sm text-slate-900 placeholder:text-slate-400 outline-none transition-colors ${
+                      className={`h-10 w-full rounded-md border bg-white pl-3 pr-9 text-sm font-medium text-[#0F2437] placeholder:font-normal placeholder:text-slate-400 outline-none transition-colors ${
                         loginForm.formState.errors.password
                           ? "border-red-400 focus:ring-3 focus:ring-red-500/15"
                           : "border-slate-300 focus:border-[#3B6E8C] focus:ring-3 focus:ring-[#3B6E8C]/15"

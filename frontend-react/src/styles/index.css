@@ -2,6 +2,8 @@
 
 @theme {
   --font-sans: "Plus Jakarta Sans", "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-auth-sans: "DM Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-auth-display: "Outfit", "DM Sans", sans-serif;
   --color-navy-950: #111b3a;
   --color-brand-blue: #3478f6;
   --color-surface-light: #f5f8ff;
@@ -30,6 +32,14 @@
   border: 1px solid #e5ecfa;
   border-radius: 20px;
   box-shadow: 0 6px 24px -4px rgba(17, 27, 58, 0.05), 0 1px 3px rgba(17, 27, 58, 0.03);
+}
+
+.af-auth-font {
+  font-family: var(--font-auth-sans);
+}
+
+.af-auth-display {
+  font-family: var(--font-auth-display);
 }
 
 @media (prefers-reduced-motion: reduce) {
