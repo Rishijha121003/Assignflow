@@ -1,11 +1,9 @@
 import logging
 from contextlib import asynccontextmanager
-from pathlib import Path
 from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
-from fastapi.staticfiles import StaticFiles
+from fastapi.responses import JSONResponse
 
 from app.core.config import settings
 from app.api.health import router as health_router
@@ -26,9 +24,6 @@ from app.db.session import SessionLocal
 from app.services.storage_service import cleanup_expired_staging_leases
 
 logger = logging.getLogger("assignflow")
-
-# Path to the frontend directory
-FRONTEND_DIR = Path(__file__).resolve().parent.parent.parent / "frontend"
 
 
 @asynccontextmanager
@@ -121,34 +116,3 @@ app.include_router(policies_router, prefix="/api")
 app.include_router(resources_router, prefix="/api")
 app.include_router(verification_router, prefix="/api")
 app.include_router(grading_router, prefix="/api")
-
-# Serve frontend static assets (CSS, JS) if frontend directory exists
-if FRONTEND_DIR.exists():
-    css_dir = FRONTEND_DIR / "css"
-    js_dir = FRONTEND_DIR / "js"
-    if css_dir.exists():
-        app.mount("/css", StaticFiles(directory=str(css_dir)), name="css")
-    if js_dir.exists():
-        app.mount("/js", StaticFiles(directory=str(js_dir)), name="js")
-
-    @app.get("/favicon.svg", include_in_schema=False)
-    @app.get("/favicon.ico", include_in_schema=False)
-    def serve_favicon():
-        """Serves the branded SVG favicon."""
-        favicon_file = FRONTEND_DIR / "favicon.svg"
-        if favicon_file.exists():
-            return FileResponse(favicon_file, media_type="image/svg+xml")
-        return JSONResponse(status_code=status.HTTP_404_NOT_FOUND, content={"detail": "Favicon not found"})
-
-    @app.get("/", include_in_schema=False)
-    @app.get("/privacy", include_in_schema=False)
-    @app.get("/terms", include_in_schema=False)
-    def serve_frontend_root():
-        """Serves the frontend entry point index.html."""
-        index_file = FRONTEND_DIR / "index.html"
-        if index_file.exists():
-            return FileResponse(
-                index_file,
-                headers={"Cache-Control": "no-cache, must-revalidate"},
-            )
-        return {"message": "AssignFlow API is running. Frontend index.html not found."}

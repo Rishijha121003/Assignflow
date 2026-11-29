@@ -373,6 +373,151 @@ def test_gradebook_csv_export(client, v2_setup):
     assert "Total Earned,Total Possible,Percentage (%),Status" in csv_text
 
 
+def test_gradebook_csv_export_draft_exclusion_correction_and_auth(client, db_engine):
+    """
+    Regression tests for gradebook CSV export:
+    1. Released grade included in score and Total Earned.
+    2. Unreleased draft grade excluded from exported scores and totals.
+    3. Ungraded submission excluded from Total Earned.
+    4. Corrected released grade exports the updated released value.
+    5. Unauthorized student or non-owning teacher receives 403.
+    6. Existing CSV header/column structure remains compatible.
+    """
+    import csv
+    import io
+    from app.models.user import User
+    from app.models.classroom import Class, ClassEnrollment
+    from app.models.assignment import Assignment
+    from app.core.security import hash_password, create_access_token
+
+    uid = uuid.uuid4().hex[:6]
+    with Session(db_engine) as session:
+        t1 = User(
+            email=f"gb_t1_{uid}@example.com",
+            full_name="Prof. Gradebook",
+            hashed_password=hash_password("Pass123!"),
+            role="teacher",
+            is_active=True,
+        )
+        t2 = User(
+            email=f"gb_t2_{uid}@example.com",
+            full_name="Other Prof",
+            hashed_password=hash_password("Pass123!"),
+            role="teacher",
+            is_active=True,
+        )
+        s_rel = User(
+            email=f"gb_s1_{uid}@example.com",
+            full_name="Released Student",
+            hashed_password=hash_password("Pass123!"),
+            role="student",
+            is_active=True,
+        )
+        s_draft = User(
+            email=f"gb_s2_{uid}@example.com",
+            full_name="Draft Student",
+            hashed_password=hash_password("Pass123!"),
+            role="student",
+            is_active=True,
+        )
+        s_ungraded = User(
+            email=f"gb_s3_{uid}@example.com",
+            full_name="Ungraded Student",
+            hashed_password=hash_password("Pass123!"),
+            role="student",
+            is_active=True,
+        )
+        session.add_all([t1, t2, s_rel, s_draft, s_ungraded])
+        session.commit()
+        for obj in [t1, t2, s_rel, s_draft, s_ungraded]:
+            session.refresh(obj)
+
+        cls = Class(name=f"GB Class {uid}", join_code=f"GB{uid.upper()}", teacher_id=t1.id)
+        session.add(cls)
+        session.commit()
+        session.refresh(cls)
+
+        for st in [s_rel, s_draft, s_ungraded]:
+            session.add(ClassEnrollment(class_id=cls.id, student_id=st.id))
+
+        asgn = Assignment(
+            title="GB Assessment",
+            subject="CS",
+            unit=1,
+            due_date=datetime.now(timezone.utc) + timedelta(days=5),
+            max_marks=100.0,
+            class_id=cls.id,
+            created_by_id=t1.id,
+            status="active",
+        )
+        session.add(asgn)
+        session.commit()
+        session.refresh(asgn)
+
+        cls_id = cls.id
+        asgn_id = asgn.id
+        t1_headers = {"Authorization": f"Bearer {create_access_token({'sub': str(t1.id), 'email': t1.email, 'role': 'teacher'})}"}
+        t2_headers = {"Authorization": f"Bearer {create_access_token({'sub': str(t2.id), 'email': t2.email, 'role': 'teacher'})}"}
+        s1_headers = {"Authorization": f"Bearer {create_access_token({'sub': str(s_rel.id), 'email': s_rel.email, 'role': 'student'})}"}
+        s2_headers = {"Authorization": f"Bearer {create_access_token({'sub': str(s_draft.id), 'email': s_draft.email, 'role': 'student'})}"}
+        s3_headers = {"Authorization": f"Bearer {create_access_token({'sub': str(s_ungraded.id), 'email': s_ungraded.email, 'role': 'student'})}"}
+
+    # All 3 students submit PDFs
+    dummy_pdf = b"%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\nxref\n0 1\n0000000000 65535 f \ntrailer<</Size 1/Root 1 0 R>>\nstartxref\n30\n%%EOF"
+    sub_ids = []
+    for sh in [s1_headers, s2_headers, s3_headers]:
+        up = client.post(
+            f"/api/assignments/{asgn_id}/submissions",
+            files={"file": ("work.pdf", dummy_pdf, "application/pdf")},
+            headers=sh,
+        )
+        assert up.status_code == 201
+        sub_ids.append(up.json()["id"])
+
+    sub_rel_id, sub_draft_id, _ = sub_ids
+
+    # Grade s_rel as released (84.0), s_draft as draft (77.5), leave s_ungraded ungraded
+    assert client.post(
+        f"/api/submissions/{sub_rel_id}/grade-v2",
+        json={"score": 84.0, "max_marks": 100.0, "feedback": "Well done", "is_draft": False},
+        headers=t1_headers,
+    ).status_code == 200
+    assert client.post(
+        f"/api/submissions/{sub_draft_id}/grade-v2",
+        json={"score": 77.5, "max_marks": 100.0, "feedback": "Draft note", "is_draft": True},
+        headers=t1_headers,
+    ).status_code == 200
+
+    # Correct the released grade (84.0 -> 91.0) via audit correction endpoint
+    assert client.put(
+        f"/api/submissions/{sub_rel_id}/correct-grade",
+        json={"new_grade": 91.0, "reason": "Rubric recheck"},
+        headers=t1_headers,
+    ).status_code == 200
+
+    # Unauthorized checks: student and non-owning teacher get 403
+    assert client.get(f"/api/classes/{cls_id}/gradebook/export", headers=s1_headers).status_code == 403
+    assert client.get(f"/api/classes/{cls_id}/gradebook/export", headers=t2_headers).status_code == 403
+
+    # Owning teacher exports CSV
+    export_resp = client.get(f"/api/classes/{cls_id}/gradebook/export", headers=t1_headers)
+    assert export_resp.status_code == 200
+    assert "77.5" not in export_resp.text  # Draft score must never leak into CSV
+
+    rows = list(csv.reader(io.StringIO(export_resp.text)))
+    headers = rows[0]
+    assert headers[:3] == ["Student ID", "Student Name", "Email"]
+    assert headers[-4:] == ["Total Earned", "Total Possible", "Percentage (%)", "Status"]
+
+    by_name = {r[1]: r for r in rows[1:]}
+    assert by_name["Released Student"][3] == "91.0"
+    assert by_name["Released Student"][-4] == "91.0"
+    assert by_name["Draft Student"][3] == "Submitted (Pending Release)"
+    assert by_name["Draft Student"][-4] == "0.0"
+    assert by_name["Ungraded Student"][3] == "Submitted (Ungraded)"
+    assert by_name["Ungraded Student"][-4] == "0.0"
+
+
 def test_revocation_validation_minimum_reason_length(client, v2_setup):
     """Test that revoking verification requires an audit reason of at least 5 characters."""
     class_id = v2_setup["class_id"]
@@ -462,5 +607,129 @@ def test_assignment_override_takes_precedence_over_class_policy(client, v2_setup
     )
     assert resp.status_code == 201
     assert resp.json()["verification_status"] == "PENDING"
+
+
+def test_policy_invalid_physical_sign_combination_and_scoping(client, v2_setup):
+    """
+    Verify invalid physical-sign + grading-lock combinations are rejected (422),
+    disabling require_physical_sign clears block_grading_until_verified, and
+    effective-policy endpoint rejects unauthorized teachers and unenrolled students.
+    """
+    class_id = v2_setup["class_id"]
+    asgn_id = v2_setup["assignment_id"]
+    t_headers = v2_setup["t_headers"]
+    s1_headers = v2_setup["s1_headers"]
+
+    # Create an outsider teacher and an unenrolled student
+    uid = uuid.uuid4().hex[:8]
+    t2_resp = client.post(
+        "/api/auth/register",
+        json={
+            "email": f"outsider_t_{uid}@test.edu",
+            "password": "Password123!",
+            "full_name": "Outsider Teacher",
+            "role": "teacher",
+        },
+    )
+    assert t2_resp.status_code == 201
+    t2_headers = {"Authorization": f"Bearer {t2_resp.json()['access_token']}"}
+
+    s2_resp = client.post(
+        "/api/auth/register",
+        json={
+            "email": f"outsider_s_{uid}@test.edu",
+            "password": "Password123!",
+            "full_name": "Outsider Student",
+            "role": "student",
+        },
+    )
+    assert s2_resp.status_code == 201
+    s2_headers = {"Authorization": f"Bearer {s2_resp.json()['access_token']}"}
+
+    # 1. Cannot enable block_grading_until_verified while require_physical_sign is False
+    bad_resp = client.put(
+        f"/api/classes/{class_id}/policy",
+        json={"require_physical_sign": False, "block_grading_until_verified": True},
+        headers=t_headers,
+    )
+    assert bad_resp.status_code == 422
+
+    # 2. Enabling both succeeds, and turning OFF require_physical_sign auto-clears the lock
+    ok_resp = client.put(
+        f"/api/classes/{class_id}/policy",
+        json={"require_physical_sign": True, "block_grading_until_verified": True},
+        headers=t_headers,
+    )
+    assert ok_resp.status_code == 200
+    assert ok_resp.json()["block_grading_until_verified"] is True
+
+    off_resp = client.put(
+        f"/api/classes/{class_id}/policy",
+        json={"require_physical_sign": False},
+        headers=t_headers,
+    )
+    assert off_resp.status_code == 200
+    assert off_resp.json()["require_physical_sign"] is False
+    assert off_resp.json()["block_grading_until_verified"] is False
+
+    # 3. Effective-policy endpoint denies outsider teacher and unenrolled student
+    assert client.get(f"/api/assignments/{asgn_id}/effective-policy", headers=t2_headers).status_code == 403
+    assert client.get(f"/api/assignments/{asgn_id}/effective-policy", headers=s2_headers).status_code == 403
+    assert client.get(f"/api/assignments/{asgn_id}/effective-policy", headers=s1_headers).status_code == 200
+
+
+def test_quick_sign_grid_and_resources_authorization(client, v2_setup):
+    """Verify Quick Sign Grid and Resources Hub deny unauthorized teachers and unenrolled students."""
+    class_id = v2_setup["class_id"]
+    t_headers = v2_setup["t_headers"]
+    s1_headers = v2_setup["s1_headers"]
+
+    uid = uuid.uuid4().hex[:8]
+    t2_resp = client.post(
+        "/api/auth/register",
+        json={
+            "email": f"res_outsider_t_{uid}@test.edu",
+            "password": "Password123!",
+            "full_name": "Other Teacher",
+            "role": "teacher",
+        },
+    )
+    t2_headers = {"Authorization": f"Bearer {t2_resp.json()['access_token']}"}
+
+    s2_resp = client.post(
+        "/api/auth/register",
+        json={
+            "email": f"res_outsider_s_{uid}@test.edu",
+            "password": "Password123!",
+            "full_name": "Other Student",
+            "role": "student",
+        },
+    )
+    s2_headers = {"Authorization": f"Bearer {s2_resp.json()['access_token']}"}
+
+    # Quick Sign Grid authorization
+    assert client.get(f"/api/classes/{class_id}/quick-sign-grid", headers=t2_headers).status_code == 403
+    assert client.get(f"/api/classes/{class_id}/quick-sign-grid", headers=s1_headers).status_code == 403
+    assert client.get(f"/api/classes/{class_id}/quick-sign-grid", headers=t_headers).status_code == 200
+
+    # Resources Hub authorization: create by owner, deny outsider teacher/student
+    res_create = client.post(
+        f"/api/classes/{class_id}/resources",
+        json={"title": "Auth Check Resource", "external_url": "https://example.com/notes"},
+        headers=t_headers,
+    )
+    assert res_create.status_code == 201
+    res_id = res_create.json()["id"]
+
+    assert client.get(f"/api/classes/{class_id}/resources", headers=t2_headers).status_code == 403
+    assert client.get(f"/api/classes/{class_id}/resources", headers=s2_headers).status_code == 403
+    assert client.post(
+        f"/api/classes/{class_id}/resources",
+        json={"title": "Hijack", "external_url": "https://example.com"},
+        headers=t2_headers,
+    ).status_code == 403
+    assert client.delete(f"/api/resources/{res_id}", headers=t2_headers).status_code == 403
+    assert client.delete(f"/api/resources/{res_id}", headers=s1_headers).status_code == 403
+    assert client.delete(f"/api/resources/{res_id}", headers=t_headers).status_code == 204
 
 

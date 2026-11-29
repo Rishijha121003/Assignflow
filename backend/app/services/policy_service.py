@@ -116,6 +116,10 @@ def resolve_effective_policy(
         eff_resubmission = cp_resubmission
         src_resubmission = "class_policy"
 
+    # Grading lock cannot be active when physical verification is disabled.
+    if not eff_require_physical_sign:
+        eff_block_grading = False
+
     return EffectivePolicy(
         assignment_id=assignment_id,
         class_id=class_id,

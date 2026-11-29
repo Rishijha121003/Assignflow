@@ -476,80 +476,6 @@ def test_failed_upload_safe_rollback_no_orphaned_assignment_or_file(client, teac
     assert files_before == files_after
 
 
-def test_frontend_drawer_modal_structure_and_controls(client):
-    """
-    Requirements 2, 4, 6:
-    Verify the frontend HTML includes all UI controls from reference image:
-    - 2-column class & semester row with lock icons
-    - Subject dropdown with lock icon
-    - Title with unit 1 placeholder
-    - Controlled Unit / Assessment dropdown
-    - Description textarea with line break support
-    - Max marks & Due Date 2-column row
-    - PDF dropzone and selected-file preview card with remove button
-    - Side-by-side policy cards with custom radio controls
-    - Explicit Save as Draft and Create/Publish Assignment buttons
-    """
-    res = client.get("/")
-    assert res.status_code == 200
-    html = res.text
-
-    # Modal header and subtitles
-    assert 'id="drawerTitle"' in html
-    assert 'id="drawerSubtitle"' in html
-    assert 'id="drawerCloseBtn"' in html
-
-    # Class & Semester row
-    assert 'id="formClass"' in html
-    assert 'id="formSemesterDisplay"' in html
-    assert 'id="classLockIcon"' in html
-    assert 'id="semesterLockIcon"' in html
-
-    # Subject row
-    assert 'id="formSubject"' in html
-    assert 'id="subjectLockIcon"' in html
-    assert 'id="subjectEmptyState"' in html
-
-    # Title & Unit
-    assert 'id="formTitle"' in html
-    assert 'placeholder="Enter assignment title (e.g., Unit 1 — Lexical Analysis)"' in html
-    assert 'id="formUnit"' in html
-
-    # Description
-    assert 'id="formDescription"' in html
-    assert 'id="descriptionError"' in html
-
-    # Max Marks & Due Date
-    assert 'id="formMaxMarks"' in html
-    assert 'id="maxMarksError"' in html
-    assert 'id="formDueDate"' in html
-    assert 'id="dueDateError"' in html
-
-    # Question PDF dropzone and preview card
-    assert 'id="fileDropzone"' in html
-    assert 'id="selectedFileCard"' in html
-    assert 'id="selectedFileName"' in html
-    assert 'id="selectedFileSize"' in html
-    assert 'id="removeAttachmentBtn"' in html
-
-    # Policy cards
-    assert 'name="latePolicy"' in html
-    assert 'name="resubmissionPolicy"' in html
-
-    # Footer actions
-    assert 'id="drawerCancelBtn"' in html
-    assert 'id="drawerDraftBtn"' in html
-    assert 'id="drawerSubmitBtn"' in html
-    assert 'id="submitBtnText"' in html
-    assert 'Publish Assignment' in html
-
-    # Safe defaults
-    assert 'id="lateReject"' in html
-    assert 'id="resubApproval"' in html
-    assert 'checked' in html  # radio defaults checked
-    assert 'id="dueDateTzLabel"' in html
-
-
 def test_class_semester_relationship_enforcement(client, teacher_headers):
     """
     Requirements 1, 6:
@@ -906,25 +832,4 @@ def test_draft_without_instructions_and_pdf_lifecycle(client, teacher_headers, s
         if assign_id:
             client.delete(f"/api/assignments/{assign_id}", headers=teacher_headers)
         client.delete(f"/api/classes/{class_id}", headers=teacher_headers)
-
-
-def test_frontend_subject_starts_disabled_with_placeholder(client):
-    """
-    Phase 1 Test:
-    Verify that in frontend index.html and app.js:
-    - formSubject initially renders with 'Select a class first' placeholder.
-    - loadClassSubjects(null) disables formSubject until a class is selected.
-    - changing classes clears previously selected subject and dynamic options.
-    """
-    res = client.get("/")
-    assert res.status_code == 200
-    html = res.text
-    assert '<select id="formSubject" class="form-input" required>' in html
-    assert '<option value="" disabled selected>Select a class first</option>' in html
-
-    js_res = client.get("/js/app.js")
-    assert js_res.status_code == 200
-    js = js_res.text
-    assert "elements.formSubject.innerHTML = '<option value=\"\" disabled selected>Select a class first</option>'" in js
-    assert "elements.formSubject.disabled = true" in js
 

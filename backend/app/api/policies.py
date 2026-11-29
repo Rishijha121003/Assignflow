@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
-from app.core.auth import get_current_user, require_teacher, require_class_teacher
+from app.core.auth import get_current_user, require_teacher, require_class_teacher, require_assignment_teacher
 from app.db.session import get_db
 from app.models.classroom import Class, ClassEnrollment
 from app.models.assignment import Assignment
@@ -88,8 +88,21 @@ def update_class_policy(
 
     policy = get_or_create_class_policy(db, class_id)
 
+    next_require_sign = (
+        payload.require_physical_sign
+        if payload.require_physical_sign is not None
+        else policy.require_physical_sign
+    )
+    if payload.block_grading_until_verified is True and not next_require_sign:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="block_grading_until_verified cannot be enabled when require_physical_sign is disabled.",
+        )
+
     if payload.require_physical_sign is not None:
         policy.require_physical_sign = payload.require_physical_sign
+        if not payload.require_physical_sign and payload.block_grading_until_verified is None:
+            policy.block_grading_until_verified = False
     if payload.block_grading_until_verified is not None:
         policy.block_grading_until_verified = payload.block_grading_until_verified
     if payload.allow_late is not None:
@@ -131,6 +144,28 @@ def get_effective_policy_endpoint(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Assignment with ID {assignment_id} not found.",
         )
+
+    if current_user.role == "teacher":
+        require_assignment_teacher(db, assignment, current_user)
+    else:
+        if not assignment.class_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Access denied.",
+            )
+        is_enrolled = (
+            db.query(ClassEnrollment)
+            .filter(
+                ClassEnrollment.class_id == assignment.class_id,
+                ClassEnrollment.student_id == current_user.id,
+            )
+            .first()
+        )
+        if not is_enrolled:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="You are not enrolled in this class.",
+            )
 
     return resolve_effective_policy(db, assignment_id=assignment.id)
 

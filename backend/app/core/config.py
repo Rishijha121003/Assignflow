@@ -12,7 +12,7 @@ class Settings(BaseSettings):
     PROJECT_NAME: str = "AssignFlow"
     ENVIRONMENT: str = "development"
     DEBUG: bool = True
-    DATABASE_URL: str = "postgresql+psycopg2://db_user:db_password@127.0.0.1:5432/assignflow_dev?options=-csearch_path%3Dassignflow,public"
+    DATABASE_URL: str = ""
     ALLOWED_ORIGINS: str = "*"
     CANONICAL_URL: Optional[str] = None
 
@@ -57,15 +57,26 @@ class Settings(BaseSettings):
             storage_path = Path(self.STORAGE_DIR).resolve()
             default_asgn = BASE_DIR / "backend" / "app" / "uploads" / "assignments"
             default_sub = BASE_DIR / "backend" / "app" / "uploads" / "submissions"
+            default_staging = BASE_DIR / "backend" / "app" / "uploads" / "staging"
+            default_resources = BASE_DIR / "backend" / "app" / "uploads" / "resources"
             if self.UPLOAD_DIR == default_asgn:
                 self.UPLOAD_DIR = storage_path / "assignments"
             if self.SUBMISSIONS_UPLOAD_DIR == default_sub:
                 self.SUBMISSIONS_UPLOAD_DIR = storage_path / "submissions"
+            if self.STAGING_UPLOAD_DIR == default_staging:
+                self.STAGING_UPLOAD_DIR = storage_path / "staging"
+            if self.RESOURCES_UPLOAD_DIR == default_resources:
+                self.RESOURCES_UPLOAD_DIR = storage_path / "resources"
 
         self.UPLOAD_DIR = Path(self.UPLOAD_DIR).resolve()
         self.SUBMISSIONS_UPLOAD_DIR = Path(self.SUBMISSIONS_UPLOAD_DIR).resolve()
         self.STAGING_UPLOAD_DIR = Path(self.STAGING_UPLOAD_DIR).resolve()
         self.RESOURCES_UPLOAD_DIR = Path(self.RESOURCES_UPLOAD_DIR).resolve()
+
+        if not self.DATABASE_URL or not self.DATABASE_URL.strip():
+            raise ValueError(
+                "DATABASE_URL is not configured. Set DATABASE_URL in .env or environment variables (see .env.example)."
+            )
 
         env = self.ENVIRONMENT.lower()
         if env in ("production", "staging"):

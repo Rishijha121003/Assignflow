@@ -7,9 +7,10 @@ This guide provides instructions for deploying and running AssignFlow in a produ
 ## 1. Architectural Overview
 
 AssignFlow is a single-tier or multi-tier web service consisting of:
-1. **Application Server (FastAPI / Uvicorn)**: Serves the REST API (`/api/*`), static assets (`/css/*`, `/js/*`, `/favicon.svg`), and the compiled single-page frontend (`/`, `/privacy`, `/terms`).
-2. **Database (PostgreSQL 14+)**: Stores all relational entities in the dedicated schema `assignflow`.
-3. **Storage (Persistent Local/Mounted Volume)**: Stores uploaded assignment PDFs and student submissions (`.pdf`, `.docx`, `.doc`, `.txt`, `.zip`).
+1. **Reverse Proxy (Nginx)**: Serves the compiled React SPA (`frontend-react/dist/`, including `/`, `/login`, `/privacy`, `/terms`, `/favicon.svg`, and SPA fallback) and proxies `/api/*` to FastAPI.
+2. **Application Server (FastAPI / Uvicorn)**: Serves the `/api/*` REST API, file downloads/previews, and `/api/health`.
+3. **Database (PostgreSQL 14+)**: Stores all relational entities in the dedicated schema `assignflow`.
+4. **Storage (Persistent Local/Mounted Volume)**: Stores uploaded assignment PDFs and student submissions (`.pdf`, `.docx`, `.doc`, `.txt`, `.zip`).
 
 ---
 
@@ -30,7 +31,7 @@ PYTHONPATH=backend .venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8000 --w
 Before starting the web application process or routing live traffic, apply database migrations:
 
 ```bash
-# Apply migrations to head revision (0e1264ec285d)
+# Apply migrations to head revision (e2849b5d35d9)
 .venv/bin/alembic -c alembic.ini upgrade head
 ```
 
@@ -140,4 +141,4 @@ If the database connection is lost or unreachable, the endpoint returns HTTP sta
 - [ ] `ALLOWED_ORIGINS` configured with the exact production domain(s).
 - [ ] Persistent storage volume mounted and `STORAGE_DIR` configured.
 - [ ] TLS certificate active and HTTP traffic redirected to HTTPS.
-- [ ] Owner placeholders in `frontend/pages/privacy.html` and `frontend/pages/terms.html` confirmed.
+- [ ] Owner placeholders in `frontend-react/src/features/legal/PrivacyPolicyPage.tsx` and `TermsConditionsPage.tsx` confirmed.

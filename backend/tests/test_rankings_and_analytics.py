@@ -246,23 +246,181 @@ def test_privacy_safe_leaderboard(client, db_engine, analytics_setup):
         ])
         session.commit()
 
-    # Teacher view sees real names
+    # Teacher view sees real names (even when no policy row / OFF)
     resp = client.get(f"/api/analytics/classes/{class_id}/subjects/Computer Science/leaderboard", headers=teacher_headers)
     assert resp.status_code == 200
-    lb = resp.json()["leaderboard"]
+    t_data = resp.json()
+    lb = t_data["leaderboard"]
     assert len(lb) == 2
     assert lb[0]["display_name"] == analytics_setup["s1_name"]
     assert lb[1]["display_name"] == analytics_setup["s2_name"]
 
-    # Student view: s1 sees "You" for self, and anonymized "Student #2" for s2
+    # Student view with no policy row (defaults to OFF): sees self only, no peer leakage
     resp = client.get(f"/api/analytics/classes/{class_id}/subjects/Computer Science/leaderboard", headers=s1_headers)
     assert resp.status_code == 200
-    lb = resp.json()["leaderboard"]
+    s_off = resp.json()
+    assert s_off["is_public"] is False
+    assert s_off["cohort_size"] is None
+    assert s_off["total_participants"] == 1
+    assert len(s_off["leaderboard"]) == 1
+    assert s_off["leaderboard"][0]["display_name"] == "You"
+    assert s_off["leaderboard"][0]["is_self"] is True
+
+    # Enable public leaderboard via class policy -> student sees anonymized peers
+    put_resp = client.put(
+        f"/api/classes/{class_id}/policy",
+        json={"show_public_leaderboard": True, "leaderboard_top_n": 10},
+        headers=teacher_headers,
+    )
+    assert put_resp.status_code == 200
+
+    resp = client.get(f"/api/analytics/classes/{class_id}/subjects/Computer Science/leaderboard", headers=s1_headers)
+    assert resp.status_code == 200
+    s_on = resp.json()
+    assert s_on["is_public"] is True
+    assert s_on["cohort_size"] == 2
+    assert s_on["total_participants"] == 2
+    lb = s_on["leaderboard"]
     assert len(lb) == 2
     assert lb[0]["display_name"] == "You"
     assert lb[0]["is_self"] is True
     assert "Student #" in lb[1]["display_name"]
     assert lb[1]["is_self"] is False
+
+
+def test_leaderboard_policy_top_n_and_privacy_enforcement(client, db_engine):
+    """
+    Verifies class-level show_public_leaderboard and leaderboard_top_n enforcement:
+    - No policy row -> student sees self only; ungraded student sees empty list & zero peer leakage.
+    - Explicit OFF -> student sees self only; teacher still sees full cohort.
+    - ON with Top-N=2 across 3 released students:
+      - Student in Top-2 sees Top-2 without duplicate self.
+      - Student at rank 3 sees Top-2 plus self (3 entries).
+    - Unreleased (graded draft) submissions remain excluded.
+    """
+    uid = uuid.uuid4().hex[:6]
+    with Session(db_engine) as session:
+        teacher = User(
+            email=f"lb_teacher_{uid}@example.com",
+            full_name="Prof. Leaderboard",
+            hashed_password=hash_password("Pass123!"),
+            role="teacher",
+            is_active=True,
+        )
+        students = [
+            User(
+                email=f"lb_s{i}_{uid}@example.com",
+                full_name=f"LB Student {i}",
+                hashed_password=hash_password("Pass123!"),
+                role="student",
+                is_active=True,
+            )
+            for i in range(1, 5)  # 4 students (4th has draft/unreleased grade)
+        ]
+        session.add(teacher)
+        session.add_all(students)
+        session.commit()
+        for obj in [teacher, *students]:
+            session.refresh(obj)
+
+        cls = Class(name=f"LB Class {uid}", join_code=f"LB{uid.upper()}", teacher_id=teacher.id)
+        session.add(cls)
+        session.commit()
+        session.refresh(cls)
+
+        for st in students:
+            session.add(ClassEnrollment(class_id=cls.id, student_id=st.id))
+
+        asgn = Assignment(
+            title="LB Unit 1",
+            subject="Math",
+            unit=1,
+            due_date=datetime.now(timezone.utc) + timedelta(days=5),
+            max_marks=100.0,
+            class_id=cls.id,
+            created_by_id=teacher.id,
+            status="active",
+        )
+        session.add(asgn)
+        session.commit()
+        session.refresh(asgn)
+
+        now_utc = datetime.now(timezone.utc)
+        scores = [98.0, 90.0, 75.0, 99.0]  # 4th is draft ('graded'), must be excluded!
+        statuses = ["released", "released", "released", "graded"]
+        for st, sc, st_status in zip(students, scores, statuses):
+            session.add(
+                Submission(
+                    assignment_id=asgn.id,
+                    student_id=st.id,
+                    file_path=f"/tmp/lb_{st.id}.pdf",
+                    file_name=f"lb_{st.id}.pdf",
+                    file_size=10,
+                    grade=sc,
+                    status=st_status,
+                    released_at=now_utc if st_status == "released" else None,
+                    submitted_at=now_utc,
+                )
+            )
+        session.commit()
+        cls_id = cls.id
+        t_payload = {"sub": str(teacher.id), "email": teacher.email, "role": "teacher"}
+        s_payloads = [{"sub": str(s.id), "email": s.email, "role": "student"} for s in students]
+
+    t_headers = {"Authorization": f"Bearer {create_access_token(t_payload)}"}
+    s1_headers = {"Authorization": f"Bearer {create_access_token(s_payloads[0])}"}
+    s3_headers = {"Authorization": f"Bearer {create_access_token(s_payloads[2])}"}
+    s4_headers = {"Authorization": f"Bearer {create_access_token(s_payloads[3])}"}
+
+    url = f"/api/analytics/classes/{cls_id}/subjects/Math/leaderboard"
+
+    # 1. Explicit OFF: teacher sees 3 released (draft excluded); s3 sees self only; s4 (draft) sees empty
+    assert client.put(
+        f"/api/classes/{cls_id}/policy",
+        json={"show_public_leaderboard": False, "leaderboard_top_n": 2},
+        headers=t_headers,
+    ).status_code == 200
+
+    t_res = client.get(url, headers=t_headers).json()
+    assert t_res["total_participants"] == 3
+    assert [e["percentage"] for e in t_res["leaderboard"]] == [98.0, 90.0, 75.0]
+
+    s3_off = client.get(url, headers=s3_headers).json()
+    assert s3_off["is_public"] is False
+    assert s3_off["cohort_size"] is None
+    assert s3_off["total_participants"] == 1
+    assert len(s3_off["leaderboard"]) == 1
+    assert s3_off["leaderboard"][0]["is_self"] is True
+    assert s3_off["leaderboard"][0]["rank"] == 3
+
+    s4_off = client.get(url, headers=s4_headers).json()
+    assert s4_off["is_public"] is False
+    assert s4_off["cohort_size"] is None
+    assert s4_off["total_participants"] == 0
+    assert s4_off["leaderboard"] == []
+
+    # 2. ON with Top-N = 2:
+    assert client.put(
+        f"/api/classes/{cls_id}/policy",
+        json={"show_public_leaderboard": True, "leaderboard_top_n": 2},
+        headers=t_headers,
+    ).status_code == 200
+
+    # s1 (rank 1) is inside Top-2 -> sees 2 entries, no duplicate self
+    s1_on = client.get(url, headers=s1_headers).json()
+    assert s1_on["is_public"] is True
+    assert s1_on["cohort_size"] == 3
+    assert len(s1_on["leaderboard"]) == 2
+    assert sum(1 for e in s1_on["leaderboard"] if e["is_self"]) == 1
+    assert [e["rank"] for e in s1_on["leaderboard"]] == [1, 2]
+
+    # s3 (rank 3) is outside Top-2 -> sees Top-2 + self (3 entries)
+    s3_on = client.get(url, headers=s3_headers).json()
+    assert s3_on["is_public"] is True
+    assert len(s3_on["leaderboard"]) == 3
+    assert [e["rank"] for e in s3_on["leaderboard"]] == [1, 2, 3]
+    assert s3_on["leaderboard"][2]["is_self"] is True
+    assert s3_on["leaderboard"][2]["display_name"] == "You"
 
 
 def test_class_overview_and_alerts(client, db_engine, analytics_setup):

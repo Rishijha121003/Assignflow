@@ -12,6 +12,7 @@ from app.models.assignment import Assignment
 from app.models.classroom import Class, ClassEnrollment
 from app.models.submission import Submission
 from app.models.user import User
+from app.services.policy_service import get_class_policy
 from app.schemas.analytics import (
     AtRiskStudent,
     ClassOverviewResponse,
@@ -438,6 +439,10 @@ def get_leaderboard(
     active = [r for r in data.rankings if r.provisional_percentage is not None]
     active.sort(key=lambda x: x.provisional_percentage, reverse=True)
 
+    policy = get_class_policy(db, cls.id)
+    show_public_leaderboard = bool(policy.show_public_leaderboard) if policy else False
+    top_n = int(policy.leaderboard_top_n) if (policy and policy.leaderboard_top_n) else 10
+
     entries = []
     is_teacher = (current_user.role == "teacher")
 
@@ -453,12 +458,36 @@ def get_leaderboard(
             )
         )
 
+    self_entry = next((e for e in entries if e.is_self), None)
+
+    if is_teacher:
+        visible_entries = entries
+        total_participants = len(entries)
+        cohort_size = len(entries)
+    elif not show_public_leaderboard:
+        # Privacy OFF: return only the authenticated student's own entry and
+        # avoid leaking peer counts/results via aggregate fields.
+        visible_entries = [self_entry] if self_entry else []
+        total_participants = len(visible_entries)
+        cohort_size = None
+    else:
+        # Privacy ON: return Top-N entries plus self if outside Top-N (no duplicates).
+        visible_entries = entries[:top_n]
+        if self_entry and not any(e.is_self for e in visible_entries):
+            visible_entries = visible_entries + [self_entry]
+        total_participants = len(entries)
+        cohort_size = len(entries)
+
     return LeaderboardResponse(
         class_id=cls.id,
         class_name=cls.name,
         subject=subject,
-        total_participants=len(entries),
-        leaderboard=entries,
+        total_participants=total_participants,
+        leaderboard=visible_entries,
+        is_public=show_public_leaderboard,
+        my_rank=self_entry.rank if self_entry else None,
+        my_percentage=self_entry.percentage if self_entry else None,
+        cohort_size=cohort_size,
     )
 
 

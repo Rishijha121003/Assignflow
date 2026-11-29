@@ -242,13 +242,18 @@ def export_class_gradebook_csv(
             max_m = float(asgn.max_marks or 100.0)
             total_possible += max_m
 
-            if sub and sub.grade is not None:
+            is_released = bool(
+                sub
+                and sub.grade is not None
+                and (sub.status == "released" or sub.grading_status == "RELEASED")
+            )
+            if is_released:
                 score = float(sub.grade)
                 total_earned += score
                 row.append(sanitize_csv_field(score))
                 row.append(sanitize_csv_field(sub.verification_status))
             elif sub:
-                row.append("Submitted (Ungraded)")
+                row.append("Submitted (Pending Release)" if sub.grade is not None else "Submitted (Ungraded)")
                 row.append(sanitize_csv_field(sub.verification_status))
             else:
                 row.append("Unsubmitted")

@@ -274,6 +274,7 @@ def test_csv_export_authorization_and_ownership(client, export_test_env):
     s1 = export_test_env["s1"]
 
     # 1. Unauthenticated -> 401
+    client.cookies.clear()
     res = client.get(f"/api/assignments/{assignment_id}/export/csv")
     assert res.status_code == 401
 
@@ -534,6 +535,7 @@ def test_zip_export_authorization_and_ownership(client, export_test_env):
     s1 = export_test_env["s1"]
 
     # 1. Unauthenticated -> 401
+    client.cookies.clear()
     res = client.get(f"/api/assignments/{assignment_id}/export/zip")
     assert res.status_code == 401
 

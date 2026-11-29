@@ -458,7 +458,17 @@ async def create_assignment(
         resub_policy_val = "approval_only" if "approval" in str(resub_policy_raw).lower() else "until_due"
 
         grace_period_raw = form.get("grace_period_minutes")
-        grace_period_val = int(grace_period_raw) if grace_period_raw and str(grace_period_raw).strip() else 0
+        grace_period_val = 0
+        if grace_period_raw is not None and str(grace_period_raw).strip():
+            try:
+                grace_period_val = int(grace_period_raw)
+                if grace_period_val < 0:
+                    raise ValueError
+            except ValueError:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail="grace_period_minutes must be a non-negative integer.",
+                )
 
         allow_late_raw = form.get("allow_late")
         allow_late_val = True
@@ -466,7 +476,17 @@ async def create_assignment(
             allow_late_val = str(allow_late_raw).lower() in ("true", "1", "yes")
 
         late_penalty_raw = form.get("late_penalty_percent")
-        late_penalty_val = float(late_penalty_raw) if late_penalty_raw and str(late_penalty_raw).strip() else 0.0
+        late_penalty_val = 0.0
+        if late_penalty_raw is not None and str(late_penalty_raw).strip():
+            try:
+                late_penalty_val = float(late_penalty_raw)
+                if late_penalty_val < 0.0 or late_penalty_val > 100.0:
+                    raise ValueError
+            except ValueError:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail="late_penalty_percent must be a number between 0 and 100.",
+                )
 
         override_phys = form.get("override_require_physical_sign")
         override_phys_val = None
@@ -994,6 +1014,32 @@ async def update_assignment(
         if resub_policy_raw is not None:
             assignment.resubmission_policy = "approval_only" if str(resub_policy_raw).lower() in ("approval_only", "approval") else "until_due"
 
+        grace_period_raw = form.get("grace_period_minutes")
+        if grace_period_raw is not None and str(grace_period_raw).strip():
+            try:
+                gp = int(grace_period_raw)
+                if gp < 0:
+                    raise ValueError
+                assignment.grace_period_minutes = gp
+            except ValueError:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail="grace_period_minutes must be a non-negative integer.",
+                )
+
+        late_penalty_raw = form.get("late_penalty_percent")
+        if late_penalty_raw is not None and str(late_penalty_raw).strip():
+            try:
+                lp = float(late_penalty_raw)
+                if lp < 0.0 or lp > 100.0:
+                    raise ValueError
+                assignment.late_penalty_percent = lp
+            except ValueError:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail="late_penalty_percent must be a number between 0 and 100.",
+                )
+
         # V2 Policy Overrides
         override_phys = form.get("override_require_physical_sign")
         if override_phys is not None:
@@ -1170,6 +1216,7 @@ async def update_assignment(
 
             assignment.file_path = new_file_path
             assignment.file_name = new_file_name
+            assignment.file_size = new_file_size
         # When publishing (non-draft), require at least one of instructions or question PDF
         if str(assignment.status).lower() != "draft":
             has_desc = bool(assignment.description and str(assignment.description).strip())
@@ -2195,16 +2242,32 @@ def wrap_docx_html(body_html: str, title: str = "Document Preview") -> str:
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{escaped_title}</title>
   <style>
+    *, *::before, *::after {{
+      box-sizing: border-box;
+    }}
+    html {{
+      width: 100%;
+      max-width: 100%;
+      overflow-x: hidden;
+    }}
     body {{
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
       line-height: 1.6;
       color: #1e293b;
       background-color: #ffffff;
-      padding: 2.5rem;
+      padding: clamp(1rem, 3vw, 2.25rem);
+      width: 100%;
       max-width: 820px;
       margin: 0 auto;
-      box-sizing: border-box;
+      overflow-x: hidden;
+      overflow-wrap: anywhere;
       word-wrap: break-word;
+      word-break: break-word;
+    }}
+    h1, h2, h3, h4, h5, h6, p, li, blockquote, a {{
+      max-width: 100%;
+      overflow-wrap: anywhere;
+      word-break: break-word;
     }}
     h1, h2, h3, h4, h5, h6 {{
       color: #0f172a;
@@ -2224,13 +2287,18 @@ def wrap_docx_html(body_html: str, title: str = "Document Preview") -> str:
     table {{
       border-collapse: collapse;
       width: 100%;
+      max-width: 100%;
+      table-layout: fixed;
       margin: 1.5em 0;
-      font-size: 0.95rem;
+      font-size: clamp(0.8rem, 1.8vw, 0.95rem);
     }}
     th, td {{
       border: 1px solid #cbd5e1;
-      padding: 0.65rem 0.85rem;
+      padding: 0.5rem 0.65rem;
       text-align: left;
+      vertical-align: top;
+      overflow-wrap: anywhere;
+      word-break: break-word;
     }}
     th {{
       background-color: #f1f5f9;
@@ -2243,11 +2311,11 @@ def wrap_docx_html(body_html: str, title: str = "Document Preview") -> str:
     ul, ol {{
       margin-top: 0;
       margin-bottom: 1em;
-      padding-left: 2em;
+      padding-left: 1.5em;
       color: #334155;
     }}
     li {{ margin-bottom: 0.35em; }}
-    img {{
+    img, svg, figure {{
       max-width: 100%;
       height: auto;
       border-radius: 4px;
@@ -2267,6 +2335,13 @@ def wrap_docx_html(body_html: str, title: str = "Document Preview") -> str:
       padding: 0.2em 0.4em;
       border-radius: 4px;
       font-size: 0.9em;
+      max-width: 100%;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }}
+    pre {{
+      white-space: pre-wrap;
+      padding: 0.75rem 1rem;
     }}
   </style>
 </head>

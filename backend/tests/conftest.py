@@ -1,37 +1,127 @@
+import os
 import sys
+import tempfile
 import uuid
 from pathlib import Path
+
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy.orm import Session
+from sqlalchemy import create_engine, event
+from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.pool import StaticPool
 
 # Ensure 'backend' directory is in Python path for test discovery
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
+import app.db.session as db_session_module
+import app.main as main_module
+from app.core.config import settings
+from app.core.security import create_access_token, hash_password
+from app.db.session import Base, get_db
 from app.main import app
-from app.db.session import engine
 from app.models.user import User
-from app.core.security import hash_password, create_access_token
+
+# Never fall back to .env DATABASE_URL; require explicit TEST_DATABASE_URL or use isolated SQLite.
+TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL", "").strip()
+
+if TEST_DATABASE_URL:
+    test_engine = create_engine(TEST_DATABASE_URL, pool_pre_ping=True)
+else:
+    test_engine = create_engine(
+        "sqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+
+    @event.listens_for(test_engine, "connect")
+    def _attach_assignflow_schema(dbapi_connection, _connection_record):
+        dbapi_connection.execute("ATTACH DATABASE ':memory:' AS assignflow")
+        dbapi_connection.execute("PRAGMA foreign_keys=ON")
+
+TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=test_engine)
+
+# Redirect module-level engine/session references so health checks and lifespan use the isolated DB
+db_session_module.engine = test_engine
+db_session_module.SessionLocal = TestingSessionLocal
+main_module.SessionLocal = TestingSessionLocal
+
+
+def _override_get_db():
+    db = TestingSessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
+
+
+app.dependency_overrides[get_db] = _override_get_db
+
+
+@pytest.fixture(scope="session", autouse=True)
+def isolated_test_environment():
+    """Creates schema in the isolated test DB and redirects upload dirs to a temporary directory."""
+    Base.metadata.create_all(bind=test_engine)
+
+    orig_dirs = (
+        settings.UPLOAD_DIR,
+        settings.SUBMISSIONS_UPLOAD_DIR,
+        settings.STAGING_UPLOAD_DIR,
+        settings.RESOURCES_UPLOAD_DIR,
+    )
+    with tempfile.TemporaryDirectory(prefix="assignflow_test_uploads_") as tmp_dir:
+        tmp_path = Path(tmp_dir)
+        settings.UPLOAD_DIR = tmp_path / "assignments"
+        settings.SUBMISSIONS_UPLOAD_DIR = tmp_path / "submissions"
+        settings.STAGING_UPLOAD_DIR = tmp_path / "staging"
+        settings.RESOURCES_UPLOAD_DIR = tmp_path / "resources"
+        for d in (
+            settings.UPLOAD_DIR,
+            settings.SUBMISSIONS_UPLOAD_DIR,
+            settings.STAGING_UPLOAD_DIR,
+            settings.RESOURCES_UPLOAD_DIR,
+        ):
+            d.mkdir(parents=True, exist_ok=True)
+        try:
+            yield
+        finally:
+            (
+                settings.UPLOAD_DIR,
+                settings.SUBMISSIONS_UPLOAD_DIR,
+                settings.STAGING_UPLOAD_DIR,
+                settings.RESOURCES_UPLOAD_DIR,
+            ) = orig_dirs
+            Base.metadata.drop_all(bind=test_engine)
+
+
+@pytest.fixture(autouse=True)
+def reset_test_tables_between_tests(isolated_test_environment):
+    """Ensures every test function runs against clean non-user tables without leaking state."""
+    yield
+    with test_engine.begin() as conn:
+        for table in reversed(Base.metadata.sorted_tables):
+            if table.name == "users":
+                continue
+            conn.execute(table.delete())
 
 
 @pytest.fixture(scope="session")
-def client():
-    """Provides a TestClient instance for testing FastAPI endpoints."""
+def client(isolated_test_environment):
+    """Provides a TestClient instance bound to the isolated test database."""
     with TestClient(app) as test_client:
         yield test_client
 
 
 @pytest.fixture(scope="session")
-def db_engine():
-    """Provides the active SQLAlchemy engine."""
-    return engine
+def db_engine(isolated_test_environment):
+    """Provides the isolated test SQLAlchemy engine."""
+    return test_engine
 
 
 @pytest.fixture(scope="session")
 def teacher_user(db_engine):
-    """Provides a seeded test teacher in PostgreSQL."""
+    """Provides a seeded test teacher in the isolated test database."""
     with Session(db_engine) as session:
         email = f"fixture_teacher_{uuid.uuid4().hex[:8]}@example.com"
         user = User(
@@ -61,7 +151,7 @@ def teacher_headers(teacher_user):
 
 @pytest.fixture(scope="session")
 def student_user(db_engine):
-    """Provides a seeded test student in PostgreSQL."""
+    """Provides a seeded test student in the isolated test database."""
     with Session(db_engine) as session:
         email = f"fixture_student_{uuid.uuid4().hex[:8]}@example.com"
         user = User(

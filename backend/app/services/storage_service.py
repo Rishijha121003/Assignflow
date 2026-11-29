@@ -61,9 +61,9 @@ def stage_file(
         # Lease row was never committed: the staged file would be untracked and
         # never purged by the janitor. Remove it best-effort before re-raising.
         try:
-            temp_p.unlink(missing_ok=True)
+            temp_path.unlink(missing_ok=True)
         except OSError:
-            logger.warning("Failed to remove staged file %s after lease failure", temp_p)
+            logger.warning("Failed to remove staged file %s after lease failure", temp_path)
         raise
     return lease
 

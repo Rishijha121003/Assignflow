@@ -9,7 +9,7 @@
 [![SQLAlchemy](https://img.shields.io/badge/SQLAlchemy-2.0%2B-red)](https://www.sqlalchemy.org/)
 [![Vanilla JS](https://img.shields.io/badge/Frontend-Vanilla%20JS%20%7C%20HTML5%20%7C%20CSS3-F7DF1E?logo=javascript&logoColor=black)](https://developer.mozilla.org/en-US/docs/Web/JavaScript)
 [![Version](https://img.shields.io/badge/Version-0.4.0-blue)](https://img.shields.io/badge/Version-0.4.0-blue)
-[![Pytest](https://img.shields.io/badge/Tests-278%20Passed-brightgreen?logo=pytest&logoColor=white)](https://docs.pytest.org/)
+[![Pytest](https://img.shields.io/badge/Tests-285%20Passed-brightgreen?logo=pytest&logoColor=white)](https://docs.pytest.org/)
 
 ---
 
@@ -113,46 +113,34 @@ AssignFlow follows a clean decoupled client-server architecture. The backend exp
 
 ---
 
-## Modular Frontend Component System
+## React Frontend Architecture (`frontend-react/`)
 
-To eliminate oversized HTML documents while preserving zero-framework compatibility, AssignFlow organizes its frontend into reusable HTML components and page views assembled via a deterministic script:
+AssignFlow uses a **React + TypeScript + Vite** single-page application in `frontend-react/`, communicating with FastAPI over `/api/*`:
 
 ```
-frontend/
-├── components/                    # Reusable UI components
-│   ├── navbar.html                # Top bar: search, notifications, profile menu
-│   ├── sidebar.html               # Navigation links, course items, branding
-│   ├── assignment-drawer.html     # Slide-out drawer for assignment CRUD
-│   └── modals.html                # Dialogs: SpeedGrader, auth, submit, preview, confirm
-├── pages/                         # SPA Page Views (Hash-routed)
-│   ├── dashboard.html             # Overview metrics & quick tasks
-│   ├── assignments.html           # Assignment table, filter toolbar & cards
-│   ├── classes.html               # Course management & enrollment
-│   ├── submissions.html           # Submissions roster & status
-│   ├── calendar.html              # Deadlines agenda & schedule
-│   ├── analytics.html             # Grade distributions & KPIs
-│   └── settings.html              # User preferences & cache controls
-├── css/
-│   └── style.css                  # Custom styling (design tokens, responsive breakpoints)
-├── js/
-│   └── app.js                     # SPA routing, state, API client & DOM events
-├── assemble.py                    # Build & integrity verification tool
-├── index.template.html            # Clean 55-line entry shell with <!-- @include --> tags
-└── index.html                     # Production-ready assembled entry point served by FastAPI
+frontend-react/
+├── public/
+│   └── favicon.svg                # Branded SVG favicon
+├── src/
+│   ├── app/                       # Providers and lazy-loaded React Router (AppRouter)
+│   ├── components/                # Layout (Navbar, Sidebar) and UI primitives
+│   ├── features/                  # Domain modules (auth, dashboard, assignments, classes,
+│   │                              # submissions, semesters, verification, resources,
+│   │                              # policies, reports, analytics, calendar, settings, legal)
+│   └── lib/api/                   # Fetch client, 401 expiry handler, download/preview helpers
+├── e2e/                           # Playwright Chromium E2E test suite
+└── vitest.config.ts               # Vitest + React Testing Library configuration
 ```
 
-### Developing with Modular Components
+### Frontend Development & Testing
 
-1. **Edit Component or Page Files**: Make modifications directly inside `frontend/components/` or `frontend/pages/`.
-2. **Reassemble `index.html`**:
-   ```bash
-   python3 frontend/assemble.py --build
-   ```
-3. **Validate Assembly Synchronization**:
-   ```bash
-   python3 frontend/assemble.py --check
-   ```
-   *Note: `frontend/assemble.py --check` runs automatically inside `backend/tests/test_frontend.py` to prevent out-of-sync commits.*
+```bash
+cd frontend-react
+npm run dev       # Vite dev server on http://127.0.0.1:5173 (proxies /api to FastAPI)
+npm run build     # TypeScript check + production bundle in frontend-react/dist/
+npm run lint      # ESLint check
+npm run test:run  # Vitest unit & component tests
+```
 
 ---
 
@@ -185,13 +173,13 @@ Copy the sample environment file:
 cp .env.example .env
 ```
 
-Review `.env` and adjust the database credentials to match your PostgreSQL server:
+Review `.env` and configure `DATABASE_URL` (and other environment variables) with your own PostgreSQL credentials — never commit `.env` to version control:
 ```ini
 PROJECT_NAME=AssignFlow
 ENVIRONMENT=development
 DEBUG=True
 
-# Format: postgresql+psycopg2://<user>:<password>@<host>:<port>/<dbname>
+# Format: postgresql+psycopg2://<user>:<password>@<host>:<port>/<dbname>?options=-csearch_path%3Dassignflow,public
 DATABASE_URL=postgresql+psycopg2://db_user:db_password@127.0.0.1:5432/assignflow_dev?options=-csearch_path%3Dassignflow,public
 
 # Allowed CORS origins (comma-separated or * for development)
@@ -321,19 +309,11 @@ AssignFlow/
 │   │   │   ├── submission.py      # Submission table model
 │   │   │   └── user.py            # User authentication model
 │   │   ├── schemas/               # Pydantic validation schemas
-│   │   └── main.py                # FastAPI entry point, CORS, and static mounting
-│   ├── tests/                     # 278 Pytest test cases
+│   │   └── main.py                # FastAPI /api/* entry point and CORS configuration
+│   ├── tests/                     # Pytest backend test suite (isolated test DB)
 │   └── requirements.txt           # Python backend dependencies
-├── frontend/
-│   ├── components/                # Modular HTML components (navbar, sidebar, modals, drawer)
-│   ├── pages/                     # SPA view panels (dashboard, assignments, classes, etc.)
-│   ├── css/
-│   │   └── style.css              # Custom responsive stylesheet & design tokens
-│   ├── js/
-│   │   └── app.js                 # Vanilla JS SPA controller & API client
-│   ├── assemble.py                # Component compiler and integrity checker
-│   ├── index.template.html        # Declarative HTML shell
-│   └── index.html                 # Production entry point served by backend
+├── frontend-react/                # React + TypeScript + Vite production frontend
+├── docs/                          # Production deployment & Nginx configuration guides
 ├── .env.example                   # Sample environment configuration template
 ├── .gitignore                     # Git ignore rules
 ├── alembic.ini                    # Alembic configuration file
