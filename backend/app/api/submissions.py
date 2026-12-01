@@ -21,7 +21,7 @@ from app.schemas.submission import (
 from app.services.image_pdf_service import compile_photos_to_pdf, MAX_INPUT_BYTES
 from app.services.policy_service import resolve_effective_policy
 from app.services.storage_service import finalize_staged_upload, stage_file
-from app.services.file_serving import serve_submission_version
+from app.services.file_serving import delete_file, serve_submission_version
 
 logger = logging.getLogger("assignflow.submissions")
 
@@ -519,7 +519,7 @@ async def upload_multi_photo_submission(
         db.rollback()
         # Remove the staged file created by this request; it is unreferenced after rollback
         try:
-            Path(lease.final_target_path).unlink(missing_ok=True)
+            delete_file(lease.final_target_path, storage_backend=lease.storage_backend)
         except Exception:
             logger.warning("Failed to remove staged file %s after rollback", lease.final_target_path)
         raise HTTPException(

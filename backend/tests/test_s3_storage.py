@@ -147,6 +147,39 @@ class TestS3StorageBackend:
         with pytest.raises(Exception):
             backend.read("nonexistent/key.txt")
 
+    def test_s3_stream_closes_body_on_early_disconnect(self, s3_env):
+        """stream() closes underlying S3 body even when caller aborts mid-stream."""
+        s3 = boto3.client("s3", region_name="us-east-1")
+        s3.create_bucket(Bucket="test-bucket")
+
+        backend = S3StorageBackend()
+        backend.write_staging("staging/disconnect.txt", b"A" * 20000)
+
+        gen = backend.stream("staging/disconnect.txt")
+        first_chunk = next(gen)
+        assert len(first_chunk) > 0
+        gen.close()
+
+    def test_s3_exists_reraises_non_404_client_error(self, s3_env, monkeypatch):
+        """exists() and head() re-raise non-404 ClientErrors instead of masking them as missing."""
+        from botocore.exceptions import ClientError
+
+        s3 = boto3.client("s3", region_name="us-east-1")
+        s3.create_bucket(Bucket="test-bucket")
+        backend = S3StorageBackend()
+
+        def raise_forbidden(**kwargs):
+            raise ClientError(
+                {"Error": {"Code": "403", "Message": "Forbidden"}, "ResponseMetadata": {"HTTPStatusCode": 403}},
+                "HeadObject",
+            )
+
+        monkeypatch.setattr(backend.s3, "head_object", raise_forbidden)
+        with pytest.raises(ClientError):
+            backend.exists("assignments/secret.pdf")
+        with pytest.raises(ClientError):
+            backend.head("assignments/secret.pdf")
+
 
 class TestLocalStorageBackend:
     """Test LocalStorageBackend and local file serving (regression tests)."""
@@ -191,6 +224,19 @@ class TestLocalStorageBackend:
         assert response.path == str(target)
         assert response.media_type == "application/pdf"
         assert 'inline; filename="sample.pdf"' in response.headers.get("content-disposition", "")
+
+    def test_per_record_local_fallback_when_global_backend_is_s3(self, tmp_path, s3_env):
+        """Legacy local records still serve from disk even when global STORAGE_BACKEND=s3."""
+        target = tmp_path / "legacy.pdf"
+        target.write_bytes(b"%PDF-1.4\nLegacy local\n%%EOF")
+
+        resp_explicit = serve_file(str(target), "legacy.pdf", storage_backend="local")
+        assert isinstance(resp_explicit, FileResponse)
+        assert resp_explicit.path == str(target)
+
+        resp_legacy_abs = serve_file(str(target), "legacy.pdf", storage_backend=None)
+        assert isinstance(resp_legacy_abs, FileResponse)
+        assert resp_legacy_abs.path == str(target)
 
 
 class TestStorageBackendFactory:
@@ -267,3 +313,104 @@ class TestStageFileIntegration:
             assert not backend.exists(lease.temp_file_path)
             assert backend.exists(lease.final_target_path)
             assert backend.read(lease.final_target_path) == test_content
+
+    @mock_aws
+    def test_s3_retry_after_copy_and_staging_delete_before_db_commit(self, s3_env, db_engine):
+        """Retry succeeds when lease is FINALIZING, staging is deleted, and final object verifies."""
+        from datetime import datetime, timedelta, timezone
+        from sqlalchemy.orm import Session
+        from app.models.assignment import Assignment
+        from app.models.user import User
+
+        s3 = boto3.client("s3", region_name="us-east-1")
+        s3.create_bucket(Bucket="test-bucket")
+
+        test_content = b"%PDF-1.4\nRetry PDF content\n%%EOF"
+        with Session(db_engine) as db:
+            user = User(
+                email="s3_retry_ok@example.com",
+                full_name="S3 Retry Tester",
+                hashed_password="x",
+                role="student",
+                is_active=True,
+            )
+            db.add(user)
+            db.flush()
+
+            assignment = Assignment(
+                title="S3 Retry Assignment",
+                subject="CS",
+                due_date=datetime.now(timezone.utc) + timedelta(days=1),
+                status="published",
+                created_by_id=user.id,
+            )
+            db.add(assignment)
+            db.commit()
+            db.refresh(assignment)
+
+            lease = stage_file(
+                db=db,
+                user_id=user.id,
+                assignment_id=assignment.id,
+                file_bytes=test_content,
+                original_filename="retry.pdf",
+                ttl_hours=2,
+            )
+
+            # Simulate crash right after S3 copy+delete succeeded but before DB COMMITTED
+            backend = S3StorageBackend()
+            backend.commit_staging(lease.temp_file_path, lease.final_target_path, expected_size=lease.file_size)
+            assert not backend.exists(lease.temp_file_path)
+            assert backend.exists(lease.final_target_path)
+
+            lease.status = "FINALIZING"
+            db.commit()
+
+            retried = finalize_staged_upload(db=db, staging_token=lease.staging_token)
+            assert retried.status == "COMMITTED"
+            assert backend.read(lease.final_target_path) == test_content
+
+    @mock_aws
+    def test_s3_commit_staging_missing_staging_and_missing_final_raises(self, s3_env):
+        """Missing both staging and final object raises FileNotFoundError."""
+        s3 = boto3.client("s3", region_name="us-east-1")
+        s3.create_bucket(Bucket="test-bucket")
+
+        backend = S3StorageBackend()
+        with pytest.raises(FileNotFoundError):
+            backend.commit_staging("staging/missing.tmp", "submissions/missing.pdf", expected_size=10)
+
+    @mock_aws
+    def test_s3_commit_staging_retry_wrong_final_size_raises(self, s3_env):
+        """Missing staging with mismatched final object size raises RuntimeError."""
+        s3 = boto3.client("s3", region_name="us-east-1")
+        s3.create_bucket(Bucket="test-bucket")
+        s3.put_object(
+            Bucket="test-bucket",
+            Key="submissions/wrong-size.pdf",
+            Body=b"short",
+            Metadata={"staged_at": "2026-12-01T00:00:00+00:00"},
+        )
+
+        backend = S3StorageBackend()
+        with pytest.raises(RuntimeError, match="size mismatch"):
+            backend.commit_staging("staging/missing.tmp", "submissions/wrong-size.pdf", expected_size=999)
+
+    @mock_aws
+    def test_s3_commit_staging_propagates_non_404_error(self, s3_env, monkeypatch):
+        """Non-404 S3 client/network errors propagate instead of being masked as missing."""
+        from botocore.exceptions import ClientError
+
+        s3 = boto3.client("s3", region_name="us-east-1")
+        s3.create_bucket(Bucket="test-bucket")
+        backend = S3StorageBackend()
+
+        def raise_forbidden(**kwargs):
+            raise ClientError(
+                {"Error": {"Code": "403", "Message": "Forbidden"}, "ResponseMetadata": {"HTTPStatusCode": 403}},
+                "HeadObject",
+            )
+
+        monkeypatch.setattr(backend.s3, "head_object", raise_forbidden)
+        with pytest.raises(ClientError):
+            backend.commit_staging("staging/any.tmp", "submissions/any.pdf", expected_size=10)

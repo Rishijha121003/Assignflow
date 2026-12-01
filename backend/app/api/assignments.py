@@ -471,8 +471,9 @@ async def create_assignment(
         saved_file_path = None
         display_name = None
         file_size = None
+        saved_storage_backend = None
         if has_upload:
-            saved_file_path, display_name, file_size, _ = validate_and_save_pdf(upload_file)
+            saved_file_path, display_name, file_size, saved_storage_backend = validate_and_save_pdf(upload_file)
 
         # Policy parsing
         late_policy_raw = form.get("late_policy") or form.get("allow_late")
@@ -588,7 +589,10 @@ async def create_assignment(
         except Exception as exc:
             db.rollback()
             if saved_file_path:
-                Path(saved_file_path).unlink(missing_ok=True)
+                try:
+                    delete_file(saved_file_path, storage_backend=saved_storage_backend)
+                except Exception:
+                    pass
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail=f"Database error while saving assignment: {str(exc)}",
@@ -1237,21 +1241,28 @@ async def update_assignment(
 
         # Optional replacement PDF file
         new_file_path = None
+        new_storage_backend = None
         old_file_path = None
+        old_storage_backend = None
         if upload_file and hasattr(upload_file, "filename") and upload_file.filename:
             old_file_path = assignment.file_path
-            new_file_path, new_file_name, new_file_size, _ = validate_and_save_pdf(upload_file)
+            old_storage_backend = assignment.storage_backend
+            new_file_path, new_file_name, new_file_size, new_storage_backend = validate_and_save_pdf(upload_file)
 
             assignment.file_path = new_file_path
             assignment.file_name = new_file_name
             assignment.file_size = new_file_size
+            assignment.storage_backend = new_storage_backend
         # When publishing (non-draft), require at least one of instructions or question PDF
         if str(assignment.status).lower() != "draft":
             has_desc = bool(assignment.description and str(assignment.description).strip())
             has_pdf = bool(new_file_path or assignment.file_path)
             if not has_desc and not has_pdf:
                 if new_file_path:
-                    Path(new_file_path).unlink(missing_ok=True)
+                    try:
+                        delete_file(new_file_path, storage_backend=new_storage_backend)
+                    except Exception:
+                        pass
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail="At least one of Instructions or Question PDF is required when publishing.",
@@ -1261,9 +1272,9 @@ async def update_assignment(
             db.commit()
             db.refresh(assignment)
 
-            if new_file_path and old_file_path and Path(old_file_path).exists():
+            if new_file_path and old_file_path:
                 try:
-                    Path(old_file_path).unlink(missing_ok=True)
+                    delete_file(old_file_path, storage_backend=old_storage_backend)
                 except Exception:
                     pass
 
@@ -1271,7 +1282,10 @@ async def update_assignment(
         except Exception as exc:
             db.rollback()
             if new_file_path:
-                Path(new_file_path).unlink(missing_ok=True)
+                try:
+                    delete_file(new_file_path, storage_backend=new_storage_backend)
+                except Exception:
+                    pass
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail=f"Database error while updating assignment: {str(exc)}",
@@ -1429,17 +1443,17 @@ def delete_assignment(
 
     verify_teacher_assignment_ownership(assignment, teacher.id)
 
-    # Clean up submission files from disk if any
+    # Clean up submission files from storage if any
     for sub in (assignment.submissions or []):
-        if sub.file_path and Path(sub.file_path).exists():
+        if sub.file_path:
             try:
-                Path(sub.file_path).unlink(missing_ok=True)
+                delete_file(sub.file_path, storage_backend=sub.storage_backend)
             except Exception:
                 pass
 
-    if assignment.file_path and Path(assignment.file_path).exists():
+    if assignment.file_path:
         try:
-            Path(assignment.file_path).unlink(missing_ok=True)
+            delete_file(assignment.file_path, storage_backend=assignment.storage_backend)
         except Exception:
             pass
 
@@ -1792,7 +1806,7 @@ async def submit_assignment_work(
             detail="A completed-work file is required for submission.",
         )
 
-    saved_file_path, clean_display_name, file_size, _ = validate_and_save_submission_file(upload_file)
+    saved_file_path, clean_display_name, file_size, storage_backend = validate_and_save_submission_file(upload_file)
     try:
         if existing:
             old_file_path = existing.file_path
@@ -1819,9 +1833,9 @@ async def submit_assignment_work(
                 existing.attempt_number = (existing.attempt_number or 1) + 1
             else:
                 # Student replaces prior ungraded work under until_due policy: clean up old file
-                if old_file_path and old_file_path != saved_file_path and Path(old_file_path).exists():
+                if old_file_path and old_file_path != saved_file_path:
                     try:
-                        Path(old_file_path).unlink(missing_ok=True)
+                        delete_file(old_file_path, storage_backend=existing.storage_backend)
                     except Exception:
                         pass
 
@@ -1832,6 +1846,7 @@ async def submit_assignment_work(
             existing.file_path = saved_file_path
             existing.file_name = clean_display_name
             existing.file_size = file_size
+            existing.storage_backend = storage_backend
             existing.notes = str(notes).strip() if notes and str(notes).strip() else None
             existing.submitted_at = now
             existing.is_late = is_late
@@ -1951,7 +1966,10 @@ async def submit_assignment_work(
     except Exception as exc:
         db.rollback()
         if saved_file_path:
-            Path(saved_file_path).unlink(missing_ok=True)
+            try:
+                delete_file(saved_file_path, storage_backend=storage_backend)
+            except Exception:
+                pass
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Database error while saving submission: {str(exc)}",
@@ -2145,7 +2163,7 @@ def preview_submission_file(
         return serve_submission_file(submission, content_disposition="inline")
     elif file_ext == ".docx":
         # For DOCX, we need to stream the content for conversion
-        storage = get_storage_backend()
+        storage = get_storage_backend(getattr(submission, "storage_backend", None))
         if not storage.exists(submission.file_path):
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -2818,7 +2836,6 @@ def export_assignment_submissions_zip(
     temp_zip_path = temp_zip.name
     temp_zip.close()
 
-    storage = get_storage_backend()
     try:
         with zipfile.ZipFile(temp_zip_path, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
             seen_filenames = set()
@@ -2827,8 +2844,9 @@ def export_assignment_submissions_zip(
                 if not sub.file_path:
                     continue
 
+                sub_storage = get_storage_backend(getattr(sub, "storage_backend", None))
                 # Check if file exists in storage
-                if not storage.exists(sub.file_path):
+                if not sub_storage.exists(sub.file_path):
                     continue
 
                 # CRITICAL SECURITY: Never include teacher's assignment attachment
@@ -2863,7 +2881,7 @@ def export_assignment_submissions_zip(
                 seen_filenames.add(candidate.lower())
 
                 # Read file from storage and write to zip
-                file_bytes = storage.read(sub.file_path)
+                file_bytes = sub_storage.read(sub.file_path)
                 zf.writestr(candidate, file_bytes)
     except Exception:
         if os.path.exists(temp_zip_path):

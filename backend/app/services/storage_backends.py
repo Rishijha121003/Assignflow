@@ -35,7 +35,7 @@ class StorageBackend(ABC):
         pass
 
     @abstractmethod
-    def commit_staging(self, staging_key: str, final_key: str) -> None:
+    def commit_staging(self, staging_key: str, final_key: str, expected_size: Optional[int] = None) -> None:
         """Commit staged object to final location (atomic if possible)."""
         pass
 
@@ -128,7 +128,7 @@ class LocalStorageBackend(StorageBackend):
         with open(path, "wb") as f:
             f.write(data)
 
-    def commit_staging(self, staging_key: str, final_key: str) -> None:
+    def commit_staging(self, staging_key: str, final_key: str, expected_size: Optional[int] = None) -> None:
         staging_path = self._resolve_path(staging_key)
         final_path = self._resolve_path(final_key)
         final_path.parent.mkdir(parents=True, exist_ok=True)
@@ -136,6 +136,10 @@ class LocalStorageBackend(StorageBackend):
             os.replace(str(staging_path), str(final_path))
         elif not final_path.exists():
             raise FileNotFoundError(f"Staged file missing at {staging_path} and destination {final_path}")
+        elif expected_size is not None and final_path.stat().st_size != expected_size:
+            raise RuntimeError(
+                f"Final object size mismatch at {final_path}: expected {expected_size}, got {final_path.stat().st_size}"
+            )
 
     def read(self, key: str) -> bytes:
         path = self._resolve_path(key)
@@ -258,23 +262,45 @@ class S3StorageBackend(StorageBackend):
             Metadata={"staged_at": datetime.now(timezone.utc).isoformat()},
         )
 
-    def commit_staging(self, staging_key: str, final_key: str) -> None:
+    def commit_staging(self, staging_key: str, final_key: str, expected_size: Optional[int] = None) -> None:
         """
         Commit staged object to final location.
 
         Since S3 has no atomic cross-key rename, we:
-        1. Copy the object to the final key
-        2. Verify the copy succeeded
-        3. Delete the staging object (idempotent)
-
-        This is NOT atomic - if the process crashes between copy and delete,
-        the staging object remains and will be cleaned up by the janitor.
+        1. If staging_key exists: copy to final_key, verify size, then delete staging_key.
+        2. If staging_key is missing (e.g. crash after step 1/delete before DB COMMITTED):
+           verify final_key already exists with expected size and staging metadata.
         """
         staging_key = self._normalize_key(staging_key)
         final_key = self._normalize_key(final_key)
 
         if not staging_key.startswith(self.staging_prefix):
             raise ValueError(f"Staging key must start with {self.staging_prefix}")
+
+        if not self.exists(staging_key):
+            # Retry path: only treat as completed if final_key positively verifies
+            try:
+                final_head = self.s3.head_object(Bucket=self.bucket, Key=final_key)
+            except ClientError as e:
+                code = e.response.get("Error", {}).get("Code")
+                status_code = e.response.get("ResponseMetadata", {}).get("HTTPStatusCode")
+                if code in ("404", "NoSuchKey", "NotFound") or status_code == 404:
+                    raise FileNotFoundError(
+                        f"Staged object missing at {staging_key} and destination {final_key}"
+                    ) from e
+                raise
+
+            actual_size = final_head.get("ContentLength", 0)
+            metadata = final_head.get("Metadata", {}) or {}
+            if expected_size is not None and actual_size != expected_size:
+                raise RuntimeError(
+                    f"Final object size mismatch at {final_key}: expected {expected_size}, got {actual_size}"
+                )
+            if "staged_at" not in metadata:
+                raise RuntimeError(
+                    f"Final object at {final_key} lacks staging metadata; refusing unverified retry completion"
+                )
+            return
 
         # Copy object to final location
         copy_source = {"Bucket": self.bucket, "Key": staging_key}
@@ -287,8 +313,12 @@ class S3StorageBackend(StorageBackend):
 
         # Verify the copy
         try:
-            self.s3.head_object(Bucket=self.bucket, Key=final_key)
-        except ClientError as e:
+            final_head = self.s3.head_object(Bucket=self.bucket, Key=final_key)
+            if expected_size is not None and final_head.get("ContentLength", 0) != expected_size:
+                raise RuntimeError(
+                    f"Committed object size mismatch at {final_key}: expected {expected_size}, got {final_head.get('ContentLength', 0)}"
+                )
+        except Exception as e:
             # Clean up the failed copy
             try:
                 self.s3.delete_object(Bucket=self.bucket, Key=final_key)
@@ -312,8 +342,11 @@ class S3StorageBackend(StorageBackend):
         key = self._normalize_key(key)
         response = self.s3.get_object(Bucket=self.bucket, Key=key)
         body = response["Body"]
-        for chunk in body.iter_chunks(chunk_size=8192):
-            yield chunk
+        try:
+            for chunk in body.iter_chunks(chunk_size=8192):
+                yield chunk
+        finally:
+            body.close()
 
     def delete(self, key: str) -> None:
         key = self._normalize_key(key)
@@ -328,7 +361,9 @@ class S3StorageBackend(StorageBackend):
             self.s3.head_object(Bucket=self.bucket, Key=key)
             return True
         except ClientError as e:
-            if e.response["Error"]["Code"] in ("404", "NoSuchKey"):
+            code = e.response.get("Error", {}).get("Code")
+            status_code = e.response.get("ResponseMetadata", {}).get("HTTPStatusCode")
+            if code in ("404", "NoSuchKey", "NotFound") or status_code == 404:
                 return False
             raise
 
@@ -344,7 +379,9 @@ class S3StorageBackend(StorageBackend):
                 "metadata": response.get("Metadata", {}),
             }
         except ClientError as e:
-            if e.response["Error"]["Code"] in ("404", "NoSuchKey"):
+            code = e.response.get("Error", {}).get("Code")
+            status_code = e.response.get("ResponseMetadata", {}).get("HTTPStatusCode")
+            if code in ("404", "NoSuchKey", "NotFound") or status_code == 404:
                 return {"size": 0, "last_modified": None, "etag": None}
             raise
 
@@ -378,9 +415,10 @@ class S3StorageBackend(StorageBackend):
         return head.get("content_type") or "application/octet-stream"
 
 
-def get_storage_backend() -> StorageBackend:
-    """Factory function to get the configured storage backend."""
-    if settings.STORAGE_BACKEND == "s3":
+def get_storage_backend(backend_name: Optional[str] = None) -> StorageBackend:
+    """Factory function to get the requested or configured storage backend."""
+    selected = backend_name or settings.STORAGE_BACKEND
+    if selected == "s3":
         return S3StorageBackend()
     return LocalStorageBackend()
 
@@ -502,7 +540,11 @@ def finalize_staged_upload(
 
     # Commit the staged object
     try:
-        storage.commit_staging(lease.temp_file_path, lease.final_target_path)
+        storage.commit_staging(
+            lease.temp_file_path,
+            lease.final_target_path,
+            expected_size=lease.file_size,
+        )
     except Exception as e:
         # On commit failure, leave lease in FINALIZING for manual review
         logger.exception("Failed to commit staged upload for token %s", staging_token)

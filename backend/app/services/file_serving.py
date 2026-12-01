@@ -22,25 +22,37 @@ from app.services.storage_backends import get_storage_backend
 logger = logging.getLogger("assignflow.file_serving")
 
 
+def _resolve_backend_name(storage_key: str, storage_backend: Optional[str] = None) -> str:
+    """Resolve storage backend per record, falling back to local for legacy absolute paths."""
+    if storage_backend in ("local", "s3"):
+        return storage_backend
+    if Path(storage_key).is_absolute():
+        return "local"
+    return settings.STORAGE_BACKEND
+
+
 def serve_file(
     storage_key: str,
     filename: str,
     content_type: Optional[str] = None,
     content_disposition: str = "inline",
+    storage_backend: Optional[str] = None,
 ) -> Response:
     """
-    Serve a file from the configured storage backend.
+    Serve a file from the configured or record-specific storage backend.
 
     Args:
         storage_key: Storage key/path (local absolute path or S3 object key)
         filename: Original filename for Content-Disposition
         content_type: MIME type (guessed from storage if not provided)
         content_disposition: "inline" for preview, "attachment" for download
+        storage_backend: Optional per-record backend ("local" or "s3")
 
     Returns:
         StreamingResponse for S3, FileResponse for local
     """
-    storage = get_storage_backend()
+    effective_backend = _resolve_backend_name(storage_key, storage_backend)
+    storage = get_storage_backend(effective_backend)
 
     if not storage.exists(storage_key):
         raise HTTPException(
@@ -56,7 +68,7 @@ def serve_file(
     safe_filename = filename.replace('"', '\\"')
     content_disposition_header = f'{content_disposition}; filename="{safe_filename}"'
 
-    if settings.STORAGE_BACKEND == "s3":
+    if effective_backend == "s3":
         # Stream from S3
         def iter_chunks():
             try:
@@ -98,6 +110,7 @@ def serve_assignment_pdf(
         filename=assignment.file_name,
         content_type="application/pdf",
         content_disposition=content_disposition,
+        storage_backend=getattr(assignment, "storage_backend", None),
     )
 
 
@@ -110,6 +123,7 @@ def serve_submission_file(
         storage_key=submission.file_path,
         filename=submission.file_name,
         content_disposition=content_disposition,
+        storage_backend=getattr(submission, "storage_backend", None),
     )
 
 
@@ -122,6 +136,7 @@ def serve_submission_version(
         storage_key=version.file_path,
         filename=version.file_name,
         content_disposition=content_disposition,
+        storage_backend=getattr(version, "storage_backend", None),
     )
 
 
@@ -140,22 +155,22 @@ def serve_resource_file(
         filename=resource.file_name,
         content_type="application/octet-stream",
         content_disposition=content_disposition,
+        storage_backend=getattr(resource, "storage_backend", None),
     )
 
 
-def validate_file_exists(storage_key: str) -> bool:
+def validate_file_exists(storage_key: str, storage_backend: Optional[str] = None) -> bool:
     """Check if a file exists in storage."""
-    storage = get_storage_backend()
+    effective_backend = _resolve_backend_name(storage_key, storage_backend)
+    storage = get_storage_backend(effective_backend)
     return storage.exists(storage_key)
 
 
-def delete_file(storage_key: str) -> bool:
+def delete_file(storage_key: str, storage_backend: Optional[str] = None) -> bool:
     """Delete a file from storage. Returns True if deleted, False if not found."""
-    storage = get_storage_backend()
+    effective_backend = _resolve_backend_name(storage_key, storage_backend)
+    storage = get_storage_backend(effective_backend)
     if storage.exists(storage_key):
         storage.delete(storage_key)
         return True
     return False
-
-
-from pathlib import Path

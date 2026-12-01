@@ -26,7 +26,8 @@ from app.schemas.resource import (
     ClassResourceCreate,
     ClassResourceResponse,
 )
-from app.services.file_serving import serve_resource_file
+from app.services.file_serving import delete_file, serve_resource_file
+from app.services.storage_backends import get_storage_backend
 
 logger = logging.getLogger("assignflow.resources")
 router = APIRouter(prefix="", tags=["resources"])
@@ -173,22 +174,30 @@ async def create_class_resource(
             detail="Either a document file or an external URL is required for a resource.",
         )
 
+    storage_backend = None
     if pending_file:
         original_name, raw_bytes = pending_file
-        settings.RESOURCES_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+        storage = get_storage_backend()
+        storage_backend = settings.STORAGE_BACKEND
         safe_ext = Path(original_name).suffix.lower()
         storage_filename = f"{uuid.uuid4().hex}{safe_ext}"
-        saved_p = settings.RESOURCES_UPLOAD_DIR / storage_filename
+        if storage_backend == "s3":
+            key = f"{settings.S3_RESOURCES_PREFIX.rstrip('/')}/{storage_filename}"
+        else:
+            settings.RESOURCES_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+            key = str(settings.RESOURCES_UPLOAD_DIR / storage_filename)
         try:
-            with open(saved_p, "wb") as f:
-                f.write(raw_bytes)
+            storage.write_staging(key, raw_bytes)
+            head = storage.head(key)
+            if head.get("size", 0) != len(raw_bytes):
+                raise RuntimeError(f"Resource object size mismatch: expected {len(raw_bytes)}, got {head.get('size')}")
         except Exception:
             try:
-                saved_p.unlink(missing_ok=True)
-            except OSError:
+                storage.delete(key)
+            except Exception:
                 pass
             raise
-        file_path = str(saved_p)
+        file_path = key
         file_name = original_name
         file_size = len(raw_bytes)
 
@@ -201,11 +210,21 @@ async def create_class_resource(
         file_path=file_path,
         file_name=file_name,
         file_size=file_size,
+        storage_backend=storage_backend,
         external_url=str(external_url).strip() if external_url else None,
         uploaded_by_id=teacher.id,
     )
     db.add(resource)
-    db.commit()
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        if file_path:
+            try:
+                delete_file(file_path, storage_backend=storage_backend)
+            except Exception:
+                pass
+        raise
     db.refresh(resource)
     return serialize_resource(resource)
 
@@ -228,9 +247,9 @@ def delete_class_resource(
     if cls and cls.teacher_id != teacher.id:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied.")
 
-    if resource.file_path and Path(resource.file_path).exists():
+    if resource.file_path:
         try:
-            Path(resource.file_path).unlink()
+            delete_file(resource.file_path, storage_backend=resource.storage_backend)
         except Exception:
             pass
 
