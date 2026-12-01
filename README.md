@@ -1,23 +1,25 @@
 # AssignFlow
 
-> **Full-Stack College Assignment Management & Evaluation Platform**<br>
-> Built with FastAPI, PostgreSQL, SQLAlchemy, and a Zero-Framework Vanilla JavaScript SPA.
+> **Full-Stack Assignment Management & Evaluation Platform (Portfolio / Placement Demonstration Project)**<br>
+> Built with FastAPI, PostgreSQL, SQLAlchemy, and a React 19 + TypeScript + Vite SPA.
 
 [![Python](https://img.shields.io/badge/Python-3.12%2B-blue?logo=python&logoColor=white)](https://www.python.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115%2B-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-14%2B-336791?logo=postgresql&logoColor=white)](https://www.postgresql.org/)
 [![SQLAlchemy](https://img.shields.io/badge/SQLAlchemy-2.0%2B-red)](https://www.sqlalchemy.org/)
-[![Vanilla JS](https://img.shields.io/badge/Frontend-Vanilla%20JS%20%7C%20HTML5%20%7C%20CSS3-F7DF1E?logo=javascript&logoColor=black)](https://developer.mozilla.org/en-US/docs/Web/JavaScript)
-[![Version](https://img.shields.io/badge/Version-0.4.0-blue)](https://img.shields.io/badge/Version-0.4.0-blue)
-[![Pytest](https://img.shields.io/badge/Tests-285%20Passed-brightgreen?logo=pytest&logoColor=white)](https://docs.pytest.org/)
+[![React](https://img.shields.io/badge/Frontend-React%2019%20%7C%20TypeScript%20%7C%20Vite-61DAFB?logo=react&logoColor=black)](https://react.dev/)
+[![Version](https://img.shields.io/badge/Version-1.0.0-blue)](https://img.shields.io/badge/Version-1.0.0-blue)
+[![Tests](https://img.shields.io/badge/Tests-227%20Backend%20%2B%2031%20Frontend%20Passed-brightgreen?logo=pytest&logoColor=white)](https://docs.pytest.org/)
 
 ---
 
 ## Overview
 
+> **Project Scope:** AssignFlow `v1.0.0` is a **portfolio and placement demonstration project** showcasing full-stack software engineering, cloud deployment, and security practices. It is not presented as an officially adopted institutional production system.
+
 In collegiate academic environments, coursework distribution and grading workflows are frequently fragmented across disparate email threads, cloud drives, and generic forms. Instructors struggle with downloading dozens of student files, managing offline evaluation rubrics, and accidentally leaking preliminary scores to students. Meanwhile, students encounter confusing deadlines, ambiguous submission statuses, and inconsistent feedback channels.
 
-**AssignFlow** is a purpose-built, high-performance web platform designed to unify the end-to-end assignment lifecycle for colleges. It provides instructors with a split-screen **SpeedGrader** workspace for evaluating PDF and DOCX submissions directly in the browser, a **two-phase draft/release grading pipeline**, automated course rosters with join codes, and secure bulk data exports. For students, AssignFlow delivers an intuitive, deadline-aware portal to review course assignments, submit files, and inspect detailed evaluation rubrics and teacher feedback once grades are published.
+**AssignFlow** is a full-stack web platform built to demonstrate an end-to-end academic assignment lifecycle. It provides instructors with a split-screen **SpeedGrader** workspace for evaluating PDF and DOCX submissions directly in the browser, a **two-phase draft/release grading pipeline**, automated course rosters with join codes, in-app notifications, and secure bulk data exports. For students, AssignFlow delivers a deadline-aware portal to review course assignments, submit files, and inspect evaluation rubrics and teacher feedback once grades are published. *(Note: in-app notifications are implemented; outbound email notifications / SMTP delivery are deferred to a future version.)*
 
 ---
 
@@ -68,19 +70,19 @@ In collegiate academic environments, coursework distribution and grading workflo
 
 ## Architecture & Technology Stack
 
-AssignFlow follows a clean decoupled client-server architecture. The backend exposes RESTful API endpoints, while the frontend operates as a lightweight Single-Page Application (SPA) with zero external JavaScript dependencies or build tooling.
+AssignFlow follows a clean decoupled client-server architecture. The FastAPI backend exposes RESTful `/api/*` endpoints, while the frontend operates as a React 19 + TypeScript + Vite Single-Page Application (SPA) communicating over HTTPS with JSON and HTTP-only JWT cookies.
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
 │                     Client Browser                          │
-│   Vanilla JS SPA (ES6+) • Hash Routing • Modular HTML/CSS   │
+│     React 19 + TypeScript + Vite SPA • React Router         │
 └──────────────────────────────┬──────────────────────────────┘
                                │ HTTPS / JSON / Cookies
                                ▼
 ┌─────────────────────────────────────────────────────────────┐
 │                    FastAPI Backend (Python)                 │
 │  ┌───────────────────────┬───────────────────────────────┐  │
-│  │  Auth & Middleware    │  API Routers                  │  │
+│  │  Auth & Middleware    │  API Routers (/api/*)         │  │
 │  │  • JWT Cookie Auth    │  • /api/auth    • /api/classes│  │
 │  │  • Bcrypt Password    │  • /api/assign  • /api/subs   │  │
 │  │  • Production Check   │  • /api/health  • /api/dash   │  │
@@ -91,13 +93,13 @@ AssignFlow follows a clean decoupled client-server architecture. The backend exp
 │  │  • Tempfile ZIP Stream  • CSV Formula Injection Esc   │  │
 │  └───────────────────────────────────────────────────────┘  │
 └───────────────┬─────────────────────────────┬───────────────┘
-                │ SQLAlchemy 2.0 ORM          │ Filesystem
+                │ SQLAlchemy 2.0 ORM          │ Local or S3 Storage
                 ▼                             ▼
 ┌─────────────────────────────┐ ┌─────────────────────────────┐
-│     PostgreSQL Database     │ │   Secure Upload Storage     │
+│     PostgreSQL Database     │ │   Object / Upload Storage   │
 │  • Users & Classes          │ │   • Question PDFs           │
 │  • Assignments & Submissions│ │   • Student Submissions     │
-│  • Row-Level Lock Audits    │ │   • Clean Tempfile Spool    │
+│  • Row-Level Lock Audits    │ │   • Staging Leases & Exports│
 └─────────────────────────────┘ └─────────────────────────────┘
 ```
 
@@ -105,11 +107,11 @@ AssignFlow follows a clean decoupled client-server architecture. The backend exp
 |---|---|---|
 | **Backend Framework** | [FastAPI](https://fastapi.tiangolo.com/) (Python 3.12+) | High-throughput asynchronous routing, automatic OpenAPI generation, and native Pydantic validation. |
 | **Database & ORM** | [PostgreSQL](https://www.postgresql.org/) + [SQLAlchemy 2.0](https://www.sqlalchemy.org/) | ACID compliance, schema migrations via Alembic, and row-level locking for concurrent grading workflows. |
-| **Migrations** | [Alembic](https://alembic.sqlalchemy.org/) | Linear, version-controlled database schema evolution. |
-| **Frontend Architecture** | Semantic HTML5, CSS3, Vanilla JS (ES6+) | Instant page loads, zero runtime bundle overhead, hash-based SPA routing without complex build steps. |
+| **Migrations** | [Alembic](https://alembic.sqlalchemy.org/) | Version-controlled database schema evolution (`assignflow` schema). |
+| **Frontend Architecture** | React 19, TypeScript, Vite, Tailwind CSS | Component-driven SPA with lazy-loaded routes, type-safe API client, and TanStack Query caching. |
 | **Document Processing** | [Mammoth](https://github.com/mwilliamson/python-mammoth) | Converts DOCX to clean HTML for safe in-browser previews inside SpeedGrader. |
 | **Security & Auth** | `bcrypt` + `pyjwt` | Industry-standard password hashing and cryptographically signed JWT cookies. |
-| **Testing Suite** | [Pytest](https://docs.pytest.org/) + FastAPI `TestClient` | 278 automated unit, integration, and security regression tests. |
+| **Testing Suite** | [Pytest](https://docs.pytest.org/) + [Vitest](https://vitest.dev/) | 227 backend pytest tests (1 skipped) and 31 frontend Vitest tests. |
 
 ---
 
@@ -243,7 +245,7 @@ Once the server is running, access the following endpoints in your browser:
 
 ## Testing & Quality Assurance
 
-AssignFlow maintains a test suite of **278 automated tests** covering authentication, grading logic, file handling, export safety, and frontend integrity.
+AssignFlow maintains **227 backend pytest tests** (1 skipped) and **31 frontend Vitest tests** covering authentication, grading logic, S3/local storage, export safety, and UI integrity.
 
 ```bash
 # Run the complete test suite

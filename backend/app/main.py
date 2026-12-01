@@ -48,7 +48,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title=settings.PROJECT_NAME,
     description="Assignment Management Platform for College Teachers and Students",
-    version="0.4.0",
+    version="1.0.0",
     debug=settings.DEBUG,
     lifespan=lifespan,
 )

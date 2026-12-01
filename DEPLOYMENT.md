@@ -1,16 +1,18 @@
-# AssignFlow v0.3.0 - Production Deployment & Operations Guide
+# AssignFlow v1.0.0 - Reference Deployment & Operations Guide
 
-This guide provides instructions for deploying and running AssignFlow in a production environment.
+This guide documents the reference cloud deployment setup for **AssignFlow** — a **portfolio / placement demonstration project** — using Render Static Site + Render Web Service + Neon PostgreSQL + S3-compatible Object Storage.
+
+> **Scope Note:** AssignFlow `v1.0.0` is a portfolio/demonstration project, not an officially adopted institutional production system. In-app notifications are implemented, while outbound email notifications (SMTP delivery) are deferred to a future version.
 
 ---
 
 ## 1. Architectural Overview
 
-AssignFlow is a single-tier or multi-tier web service consisting of:
-1. **Reverse Proxy (Nginx)**: Serves the compiled React SPA (`frontend-react/dist/`, including `/`, `/login`, `/privacy`, `/terms`, `/favicon.svg`, and SPA fallback) and proxies `/api/*` to FastAPI.
-2. **Application Server (FastAPI / Uvicorn)**: Serves the `/api/*` REST API, file downloads/previews, and `/api/health`.
-3. **Database (PostgreSQL 14+)**: Stores all relational entities in the dedicated schema `assignflow`.
-4. **Storage (Persistent Local/Mounted Volume)**: Stores uploaded assignment PDFs and student submissions (`.pdf`, `.docx`, `.doc`, `.txt`, `.zip`).
+AssignFlow is a decoupled web application consisting of:
+1. **Frontend Static Site (Render Static Site)**: Serves the compiled React 19 + TypeScript + Vite SPA (`frontend-react/dist/`, built with `VITE_API_BASE_URL` pointing to the API domain). Requires a Render Rewrite rule (`Source: /*`, `Destination: /index.html`, `Action: Rewrite`) for client-side SPA routing.
+2. **Application Server (Render Web Service — FastAPI / Uvicorn)**: Serves the `/api/*` REST API, file downloads/previews, and `/api/health`.
+3. **Database (Neon PostgreSQL 14+)**: Stores all relational entities in the dedicated schema `assignflow`.
+4. **Storage (`STORAGE_BACKEND=s3` or `local`)**: Stores uploaded assignment PDFs, resources, and student submissions (`.pdf`, `.docx`, `.doc`, `.txt`, `.zip`). Production Render deployments use S3-compatible object storage (`STORAGE_BACKEND=s3`); persistent mounted disks use `STORAGE_BACKEND=local` with `STORAGE_DIR`.
 
 ---
 
@@ -31,26 +33,41 @@ PYTHONPATH=backend .venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8000 --w
 Before starting the web application process or routing live traffic, apply database migrations:
 
 ```bash
-# Apply migrations to head revision (e2849b5d35d9)
+# Apply migrations to head revision (6b6cc41f1683)
 .venv/bin/alembic -c alembic.ini upgrade head
 ```
 
 ---
 
-## 3. Persistent Storage Requirements
+## 3. Storage Configuration (S3 Object Storage & Persistent Disk)
 
-In containerized or stateless hosting platforms (e.g. Docker, Kubernetes, AWS ECS, Fly.io, Railway, Render), the filesystem is ephemeral and recreated on deploy or restart.
+In containerized or stateless hosting platforms (e.g. Render, Fly.io, ECS), the local filesystem is ephemeral and recreated on deploy or restart.
 
-To ensure uploaded assignments and student submissions persist permanently:
+### Option A: S3-Compatible Object Storage (Recommended for Render)
+Set `STORAGE_BACKEND=s3` along with the required S3 configuration variables (validated on startup when `ENVIRONMENT=production`):
+```env
+STORAGE_BACKEND=s3
+S3_ENDPOINT_URL=https://<s3-compatible-endpoint>
+S3_ACCESS_KEY_ID=<access-key>
+S3_SECRET_ACCESS_KEY=<secret-key>
+S3_REGION=<region>
+S3_BUCKET=<bucket-name>
+```
+
+### Option B: Persistent Local Disk (`STORAGE_BACKEND=local`)
+To store files on a persistent mounted volume instead of S3:
 1. Provision a persistent disk or volume (minimum 10GB recommended).
 2. Mount the volume to a path on the host or container (e.g., `/var/data/assignflow`).
-3. Set the environment variable:
+3. Set the environment variables:
    ```env
+   STORAGE_BACKEND=local
    STORAGE_DIR=/var/data/assignflow
    ```
 4. The application will automatically create and organize:
    - `/var/data/assignflow/assignments/` (Teacher assignment PDFs)
    - `/var/data/assignflow/submissions/` (Student submission files)
+   - `/var/data/assignflow/staging/` (Temporary upload staging leases)
+   - `/var/data/assignflow/resources/` (Course resource files)
 
 ---
 
@@ -134,11 +151,12 @@ If the database connection is lost or unreachable, the endpoint returns HTTP sta
 
 ## 6. Pre-Launch Checklist
 
-- [ ] Production PostgreSQL database provisioned with `assignflow` schema permissions.
-- [ ] Database migrations applied (`alembic -c alembic.ini upgrade head`).
+- [ ] Production PostgreSQL database (Neon) provisioned with `assignflow` schema permissions.
+- [ ] Database migrations applied (`alembic -c alembic.ini upgrade head` -> `6b6cc41f1683`).
 - [ ] `SECRET_KEY` generated (`openssl rand -hex 32`) and set in production environment.
 - [ ] `ENVIRONMENT=production` and `DEBUG=False` configured.
-- [ ] `ALLOWED_ORIGINS` configured with the exact production domain(s).
-- [ ] Persistent storage volume mounted and `STORAGE_DIR` configured.
+- [ ] `ALLOWED_ORIGINS` configured with the exact production frontend domain(s).
+- [ ] `STORAGE_BACKEND=s3` with all 5 `S3_*` variables configured (or persistent disk mounted with `STORAGE_DIR`).
+- [ ] Render Static Site SPA rewrite rule configured (`Source: /*`, `Destination: /index.html`, `Action: Rewrite`).
 - [ ] TLS certificate active and HTTP traffic redirected to HTTPS.
-- [ ] Owner placeholders in `frontend-react/src/features/legal/PrivacyPolicyPage.tsx` and `TermsConditionsPage.tsx` confirmed.
+- [ ] Institutional/demo disclaimers in `frontend-react/src/features/legal/PrivacyPolicyPage.tsx` and `TermsConditionsPage.tsx` reviewed.

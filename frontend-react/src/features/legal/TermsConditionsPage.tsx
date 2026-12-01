@@ -37,11 +37,11 @@ export function TermsConditionsPage() {
         <div className="flex items-start gap-3 rounded-2xl border border-amber-200 bg-amber-50/80 p-4 text-xs text-amber-900">
           <Info className="h-5 w-5 text-amber-700 shrink-0 mt-0.5" />
           <div>
-            <strong>Institutional Notice:</strong> These Terms and Conditions govern the software
-            features, submission workflows, and user obligations implemented in AssignFlow.
-            Institutional policies, honor codes, and jurisdictional laws must be reviewed and
-            customized prior to production deployment (marked below with{" "}
-            <code className="font-mono">[REVERT/CONFIRM]</code> tags).
+            <strong>Portfolio / Demonstration Project Disclaimer:</strong> AssignFlow is a
+            portfolio and placement demonstration project and is not an officially adopted
+            institutional production system. These terms describe the platform workflows and
+            validation rules implemented in software; no real institutional honor code, legal
+            entity, or governing jurisdiction is configured.
           </div>
         </div>
 
@@ -55,15 +55,20 @@ export function TermsConditionsPage() {
             </p>
             <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs space-y-1">
               <div className="font-bold text-slate-800 uppercase tracking-wide text-[11px]">
-                Owner Confirmation Required
+                Demonstration Project Scope
               </div>
               <p>
                 <strong>Institution / Operator:</strong>{" "}
-                <span>[REVERT/CONFIRM: Educational Institution or University Name]</span>
+                <span>
+                  None — AssignFlow is a portfolio/demonstration project with no real institutional
+                  operator configured.
+                </span>
               </p>
               <p>
                 <strong>Academic Unit:</strong>{" "}
-                <span>[REVERT/CONFIRM: Faculty of Engineering / School of Computing]</span>
+                <span>
+                  Simulated course, semester, and assignment workflows for demonstration purposes.
+                </span>
               </p>
             </div>
           </Card>
@@ -74,9 +79,9 @@ export function TermsConditionsPage() {
             </h2>
             <ul className="list-disc pl-5 space-y-1.5">
               <li>
-                <strong>Account Integrity:</strong> Users must register with valid, authentic
-                institutional email addresses. You are responsible for all activities conducted
-                under your user account.
+                <strong>Account Integrity:</strong> Users must register with valid email addresses
+                for demonstration use. You are responsible for all activities conducted under your
+                user account.
               </li>
               <li>
                 <strong>Role Boundaries:</strong> Users must register under their legitimate
@@ -98,10 +103,9 @@ export function TermsConditionsPage() {
             </h2>
             <ul className="list-disc pl-5 space-y-1.5">
               <li>
-                <strong>Academic Honesty:</strong> All coursework, code, essays, and files submitted
-                through AssignFlow must represent the student&apos;s original academic work, created
-                in accordance with course instructions and the institution&apos;s academic integrity
-                policies.
+                <strong>Academic Honesty:</strong> Coursework, code, essays, and files submitted
+                through AssignFlow are expected to follow course instructions and applicable
+                academic integrity standards.
               </li>
               <li>
                 <strong>File Formats &amp; Limits:</strong> Uploaded submission files must strictly
@@ -193,21 +197,27 @@ export function TermsConditionsPage() {
           <Card className="p-6 space-y-3 text-sm text-slate-700">
             <h2 className="text-base font-bold text-slate-900">7. Suspension and Termination</h2>
             <p>
-              The platform administrator reserves the right to suspend or terminate user accounts,
-              revoke course enrollment, or restrict access to the system for any violation of these
-              Terms and Conditions or applicable institutional policies.
+              The environment operator reserves the right to suspend or remove demonstration
+              accounts, course enrollments, or uploaded test data for misuse or violations of these
+              Terms and Conditions.
             </p>
             <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs space-y-1">
               <div className="font-bold text-slate-800 uppercase tracking-wide text-[11px]">
-                Owner Confirmation Required
+                Jurisdiction &amp; Inquiries
               </div>
               <p>
                 <strong>Governing Law &amp; Jurisdiction:</strong>{" "}
-                <span>[REVERT/CONFIRM: Governing State / Provincial / Country Law]</span>
+                <span>
+                  Not configured — AssignFlow is a portfolio/demonstration project without a
+                  specified institutional governing jurisdiction.
+                </span>
               </p>
               <p>
                 <strong>Appeals &amp; Inquiries:</strong>{" "}
-                <span>[REVERT/CONFIRM: Institutional Contact / Academic Dean Email]</span>
+                <span>
+                  No institutional appeals email is configured; inquiries regarding the demonstration
+                  environment should be directed to the project maintainer.
+                </span>
               </p>
             </div>
           </Card>

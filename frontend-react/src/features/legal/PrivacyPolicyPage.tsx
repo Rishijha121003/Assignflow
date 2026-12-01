@@ -37,11 +37,11 @@ export function PrivacyPolicyPage() {
         <div className="flex items-start gap-3 rounded-2xl border border-amber-200 bg-amber-50/80 p-4 text-xs text-amber-900">
           <Info className="h-5 w-5 text-amber-700 shrink-0 mt-0.5" />
           <div>
-            <strong>Institutional Notice:</strong> This privacy statement reflects the exact
-            operational capabilities and technical implementation of the AssignFlow software.
-            Specific institutional ownership, governing legal entities, and support contacts must
-            be reviewed and customized prior to institutional deployment (marked below with{" "}
-            <code className="font-mono">[REVERT/CONFIRM]</code> tags).
+            <strong>Portfolio / Demonstration Project Disclaimer:</strong> AssignFlow is a
+            portfolio and placement demonstration project and is not an officially adopted
+            institutional production system. This page describes the actual data handling, storage,
+            and access-control behavior implemented in the software. No real institutional operator
+            identity, formal retention schedule, or dedicated privacy contact is configured.
           </div>
         </div>
 
@@ -60,15 +60,21 @@ export function PrivacyPolicyPage() {
             </p>
             <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs space-y-1">
               <div className="font-bold text-slate-800 uppercase tracking-wide text-[11px]">
-                Owner Confirmation Required
+                Demonstration Project Scope
               </div>
               <p>
                 <strong>Operating Organization:</strong>{" "}
-                <span>[REVERT/CONFIRM: Educational Institution or Organization Legal Name]</span>
+                <span>
+                  None — AssignFlow is a portfolio/demonstration project with no real institutional
+                  operator configured.
+                </span>
               </p>
               <p>
                 <strong>Effective Date:</strong>{" "}
-                <span>[REVERT/CONFIRM: Launch Date / Academic Term Start]</span>
+                <span>
+                  Applies to the demonstration deployment only; no formal institutional effective date
+                  is defined.
+                </span>
               </p>
             </div>
           </Card>
@@ -81,9 +87,8 @@ export function PrivacyPolicyPage() {
             </p>
             <ul className="list-disc pl-5 space-y-1.5">
               <li>
-                <strong>Account Credentials:</strong> Full name, institutional email address, and an
-                encrypted password hash (salted using bcrypt; plaintext passwords are never stored
-                or logged).
+                <strong>Account Credentials:</strong> Full name, email address, and an encrypted
+                password hash (salted using bcrypt; plaintext passwords are never stored or logged).
               </li>
               <li>
                 <strong>Role Designation:</strong> User account classification as either a{" "}
@@ -169,9 +174,9 @@ export function PrivacyPolicyPage() {
               <li>
                 <strong>File Upload Security:</strong> Uploaded assignment documents and student
                 submissions are validated by file size (maximum 10MB) and magic-byte inspection
-                (%PDF- verification for PDF documents). Uploaded files are stored on isolated server
-                storage using cryptographically random UUID identifiers to eliminate directory
-                traversal risks.
+                (%PDF- verification for PDF documents). Uploaded files are stored in the configured
+                local storage directory or S3-compatible object storage using cryptographically
+                random UUID identifiers to prevent directory traversal and filename collisions.
               </li>
               <li>
                 <strong>Session Authentication:</strong> Authentication is handled using JSON Web
@@ -186,8 +191,10 @@ export function PrivacyPolicyPage() {
               </li>
               <li>
                 <strong>Data Retention:</strong> Course records, submissions, and grade audit
-                histories are retained for the duration of the active academic period or as mandated
-                by the institution&apos;s data retention policy.
+                histories remain stored in the configured PostgreSQL database and file storage
+                backend until removed by an authorized administrator or operator; no automated
+                retention or purge schedule is enforced by application code (retention period to be
+                confirmed by the deploying operator).
               </li>
             </ul>
           </Card>
@@ -201,10 +208,11 @@ export function PrivacyPolicyPage() {
               with third-party advertisers, data brokers, or external analytics networks.
             </p>
             <p>
-              Data processing is confined strictly to the operating institution&apos;s designated
-              hosting environment. If optional automated email notifications are activated by the
-              operator, outbound notification emails (e.g. deadline reminders or grade release
-              alerts) are routed via the institution&apos;s configured SMTP provider.
+              Data processing occurs within the configured demonstration hosting environment
+              (frontend, API server, PostgreSQL database, and configured file/object storage).
+              In-app notifications are stored in the application database, whereas outbound email
+              notifications (SMTP delivery) are deferred to a future version and are not actively
+              sent in this release.
             </p>
           </Card>
 
@@ -213,25 +221,18 @@ export function PrivacyPolicyPage() {
               6. User Rights and Data Deletion Requests
             </h2>
             <p>
-              Users have the right to access, inspect, and request corrections to their academic
-              profile information. Because academic evaluation records may be subject to
-              institutional recordkeeping requirements, data deletion and account termination
-              requests are handled in coordination with the institutional administrator:
+              Users may inspect their profile and course records within the application. Because
+              AssignFlow v1.0.0 is a portfolio/demonstration project, no formal institutional
+              recordkeeping workflow or automated deletion portal is implemented:
             </p>
             <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs space-y-1">
               <div className="font-bold text-slate-800 uppercase tracking-wide text-[11px]">
-                Owner Confirmation Required
+                Administrator Contact
               </div>
               <p>
-                To request data inspection, account closure, or removal of submitted files, contact
-                the designated system administrator:
-              </p>
-              <p>
-                <strong>Administrator Contact:</strong>{" "}
-                <span>
-                  [REVERT/CONFIRM: Designated Privacy Officer / Admin Email, e.g.
-                  privacy@assignflow.edu]
-                </span>
+                No dedicated privacy-officer email is configured in this demonstration project. To
+                request inspection or removal of demonstration records, contact the project
+                maintainer or environment operator directly.
               </p>
             </div>
           </Card>
@@ -247,14 +248,21 @@ export function PrivacyPolicyPage() {
             </p>
             <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs space-y-1">
               <div className="font-bold text-slate-800 uppercase tracking-wide text-[11px]">
-                Owner Confirmation Required
+                Governance &amp; Contact Scope
               </div>
               <p>
                 <strong>Department / Office:</strong>{" "}
-                <span>[REVERT/CONFIRM: Department of Academic Computing / IT Services]</span>
+                <span>
+                  None — no institutional department or administrative office is affiliated with
+                  this demonstration project.
+                </span>
               </p>
               <p>
-                <strong>Address:</strong> <span>[REVERT/CONFIRM: Campus / Postal Address]</span>
+                <strong>Address:</strong>{" "}
+                <span>
+                  Not configured — no physical institutional address is associated with this
+                  demonstration deployment.
+                </span>
               </p>
             </div>
           </Card>
