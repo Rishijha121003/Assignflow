@@ -116,7 +116,7 @@ export function ClassFormDialog({ open, onClose, editingClass }: ClassFormDialog
             id="cf-desc"
             rows={3}
             placeholder="Course overview, section notes, or schedule..."
-            className="w-full rounded-[10px] border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 outline-none focus:border-[#3478F6] focus:ring-3 focus:ring-[#3478F6]/20"
+            className="w-full rounded-[10px] border border-slate-200 bg-white px-3.5 py-2.5 text-base sm:text-sm text-slate-900 placeholder:text-slate-400 outline-none focus:border-[#3478F6] focus:ring-3 focus:ring-[#3478F6]/20"
             {...register("description")}
           />
           {errors.description?.message ? (
@@ -130,7 +130,7 @@ export function ClassFormDialog({ open, onClose, editingClass }: ClassFormDialog
           </label>
           <select
             id="cf-semester"
-            className="h-10 rounded-[10px] border border-slate-200 bg-white px-3 text-sm text-slate-900 outline-none focus:border-[#3478F6]"
+            className="h-11 sm:h-10 rounded-[10px] border border-slate-200 bg-white px-3 text-base sm:text-sm text-slate-900 outline-none focus:border-[#3478F6]"
             {...register("semester_id")}
           >
             <option value="">Independent (No Semester)</option>
@@ -142,7 +142,7 @@ export function ClassFormDialog({ open, onClose, editingClass }: ClassFormDialog
           </select>
         </div>
 
-        <div className="flex justify-end gap-2.5 pt-2">
+        <div className="flex flex-wrap justify-end gap-2.5 pt-2">
           <Button type="button" variant="secondary" onClick={onClose} disabled={isPending}>
             Cancel
           </Button>

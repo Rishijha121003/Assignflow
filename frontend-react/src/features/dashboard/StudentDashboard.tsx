@@ -3,8 +3,10 @@ import {
   BookOpen,
   Calendar,
   CheckCircle2,
+  CheckSquare,
   ClipboardList,
   Clock,
+  Database,
   FileText,
   GraduationCap,
   Home,
@@ -116,8 +118,235 @@ export function StudentDashboard({ data }: { data: StudentDashboardResponse }) {
   const circumference = 2 * Math.PI * radius;
   const strokeOffset = circumference - (completionPct / 100) * circumference;
 
+  const dueCount = data.upcoming_assignments.length;
+
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+    <>
+      {/* Mobile Reference Layout (< md) */}
+      <div className="md:hidden space-y-4">
+        <h1 className="sr-only">Student Dashboard</h1>
+
+        <Link
+          to="/calendar"
+          className="relative block overflow-hidden rounded-2xl bg-gradient-to-br from-[#5B47C5] via-[#4D38B8] to-[#3B2694] px-4 py-4 text-white shadow-[0_14px_30px_-10px_rgba(46,26,107,0.42)]"
+        >
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute -right-6 -top-8 h-28 w-28 rounded-full bg-white/15 blur-xl"
+          />
+          <div className="relative flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-[17px] font-bold tracking-tight">My Class Calendar</p>
+              <p className="text-xs text-indigo-100/95 mt-0.5">
+                {dueCount > 0
+                  ? `${dueCount} ${dueCount === 1 ? "Assignment" : "Assignments"} Due`
+                  : "View schedule & deadlines"}
+              </p>
+              <span className="mt-2 inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-100">
+                View schedule &rarr;
+              </span>
+            </div>
+            <div className="flex h-14 w-14 shrink-0 flex-col overflow-hidden rounded-2xl bg-white/95 text-[#3B2694] shadow-md -rotate-6">
+              <div className="h-3.5 w-full bg-[#6D55B5]" />
+              <div className="flex-1 grid grid-cols-3 gap-1 p-1.5 items-center justify-items-center">
+                <span className="h-1.5 w-1.5 rounded-xs bg-[#C4B5FD]" />
+                <span className="h-1.5 w-1.5 rounded-xs bg-[#C4B5FD]" />
+                <span className="h-1.5 w-1.5 rounded-xs bg-[#6D55B5]" />
+                <span className="h-1.5 w-1.5 rounded-xs bg-[#C4B5FD]" />
+                <span className="h-1.5 w-1.5 rounded-xs bg-[#6D55B5]" />
+                <span className="h-1.5 w-1.5 rounded-xs bg-[#C4B5FD]" />
+              </div>
+            </div>
+          </div>
+        </Link>
+
+        <section className="space-y-2.5" aria-label="My Assignments">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-base font-extrabold text-[#111B3A]">My Assignments</h2>
+            <Link
+              to="/assignments"
+              className="inline-flex min-h-11 items-center text-xs font-semibold text-slate-600 hover:text-[#2E1A6B]"
+            >
+              See All
+            </Link>
+          </div>
+
+          {data.upcoming_assignments.length === 0 && data.recently_submitted.length === 0 ? (
+            <div className="rounded-2xl border border-[#ECEAF6] bg-white p-4 text-center space-y-2 shadow-2xs">
+              <p className="text-sm font-bold text-[#111B3A]">All caught up!</p>
+              <p className="text-xs text-slate-500">No assignments or submissions yet.</p>
+              <Link
+                to="/assignments"
+                className="inline-flex min-h-11 items-center rounded-full bg-[#EDE9FE] px-4 text-xs font-semibold text-[#2E1A6B]"
+              >
+                Open Assignments &rarr;
+              </Link>
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              {data.upcoming_assignments.slice(0, 2).map((item) => {
+                const badge = getDeadlineBadge(item.days_left);
+                return (
+                  <Link
+                    key={`up-${item.id}`}
+                    to="/assignments"
+                    className="flex items-center justify-between gap-3 rounded-2xl border border-[#ECEAF6] bg-white p-3.5 shadow-[0_4px_16px_-6px_rgba(17,27,58,0.06)]"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-[#FDE8D7] text-[#C26A27]">
+                        <FileText className="h-5 w-5" />
+                      </span>
+                      <div className="min-w-0">
+                        <p className="text-sm font-bold text-[#111B3A] break-words [overflow-wrap:anywhere]">
+                          {item.title}
+                        </p>
+                        <p className="text-xs text-slate-500 mt-0.5 truncate">
+                          {item.class_name} &middot; {formatDueDate(item.due_date)}
+                        </p>
+                        <span className="mt-1 inline-flex rounded-full bg-[#FDE8D7] px-2.5 py-0.5 text-[10px] font-semibold text-[#A35218]">
+                          {badge.label === "Overdue" ? "Overdue" : "Pending"}
+                        </span>
+                      </div>
+                    </div>
+                    <span className="text-xs font-semibold text-[#C26A27] shrink-0">
+                      Submit &rsaquo;
+                    </span>
+                  </Link>
+                );
+              })}
+
+              {data.recently_submitted
+                .slice(0, Math.max(1, 3 - Math.min(2, data.upcoming_assignments.length)))
+                .map((sub) => {
+                  const isReleased = sub.status === "Released";
+                  return (
+                    <Link
+                      key={`sub-${sub.id}`}
+                      to="/submissions"
+                      className="flex items-center justify-between gap-3 rounded-2xl border border-[#ECEAF6] bg-white p-3.5 shadow-[0_4px_16px_-6px_rgba(17,27,58,0.06)]"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <span
+                          className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-xl ${
+                            isReleased
+                              ? "bg-[#DDF5E8] text-[#178752]"
+                              : "bg-[#DFECFE] text-[#2F6FED]"
+                          }`}
+                        >
+                          {isReleased ? (
+                            <CheckSquare className="h-5 w-5" />
+                          ) : (
+                            <Database className="h-5 w-5" />
+                          )}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <p className="text-sm font-bold text-[#111B3A] break-words [overflow-wrap:anywhere]">
+                            {sub.assignment_title}
+                          </p>
+                          <p className="text-[11px] text-slate-500 truncate mt-0.5">
+                            {sub.class_name}
+                          </p>
+                          <div className="mt-1 flex flex-wrap items-center gap-2">
+                            {!isReleased ? (
+                              <span className="text-xs text-slate-500">
+                                {formatDueDate(sub.submitted_at)}
+                              </span>
+                            ) : null}
+                            <span
+                              className={`inline-flex rounded-full px-2.5 py-0.5 text-[10px] font-semibold ${
+                                isReleased
+                                  ? "bg-[#DDF5E8] text-[#178752]"
+                                  : "bg-[#DFECFE] text-[#2557B8]"
+                              }`}
+                            >
+                              {isReleased
+                                ? sub.grade !== null
+                                  ? `Graded · ${sub.grade}/${sub.max_marks}`
+                                  : "Graded"
+                                : "Submitted • Under Review"}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                      {isReleased ? (
+                        <span className="text-xs font-semibold text-[#111B3A] underline underline-offset-2 shrink-0">
+                          View Result
+                        </span>
+                      ) : null}
+                    </Link>
+                  );
+                })}
+            </div>
+          )}
+        </section>
+
+        <section
+          className="rounded-2xl border border-[#ECEAF6] bg-white p-4 shadow-[0_4px_16px_-6px_rgba(17,27,58,0.06)] space-y-2.5"
+          aria-label="Class Resources"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-base font-extrabold text-[#111B3A]">Class Resources</h2>
+            <Link
+              to="/resources"
+              className="inline-flex min-h-11 items-center text-xs font-semibold text-[#5B47C5]"
+            >
+              See All
+            </Link>
+          </div>
+          <Link
+            to="/resources"
+            className="flex items-center justify-between gap-3 rounded-xl bg-[#F7F6FC] p-3"
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#EDE9FE] text-[#5B47C5]">
+                <BookOpen className="h-4 w-4" />
+              </span>
+              <div className="min-w-0">
+                <p className="text-sm font-bold text-[#111B3A]">Course Materials &amp; Notes</p>
+                <p className="text-xs text-slate-500">
+                  {data.my_classes.length} enrolled {data.my_classes.length === 1 ? "class" : "classes"}
+                </p>
+              </div>
+            </div>
+            <span className="text-xs font-semibold text-[#2E1A6B] shrink-0">Open</span>
+          </Link>
+        </section>
+
+        <Link
+          to="/analytics"
+          className="block rounded-2xl border border-[#ECEAF6] bg-white p-4 shadow-[0_4px_16px_-6px_rgba(17,27,58,0.06)] space-y-3"
+          aria-label="My Progress Snapshot"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-base font-extrabold text-[#111B3A]">My Progress</h2>
+            <span className="text-xs font-semibold text-[#5B47C5]">Overview &rarr;</span>
+          </div>
+          <div className="grid grid-cols-2 gap-2.5">
+            <div className="rounded-xl bg-[#F7F6FC] px-3 py-2.5">
+              <p className="text-[11px] font-medium text-slate-500">Completion</p>
+              <p className="text-lg font-extrabold text-[#111B3A] mt-0.5">{completionPct}%</p>
+              <div className="mt-1.5 h-1.5 w-full rounded-full bg-[#E5E0FA] overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-[#5B47C5]"
+                  style={{ width: `${completionPct}%` }}
+                />
+              </div>
+            </div>
+            <div className="rounded-xl bg-[#F2FBF6] px-3 py-2.5">
+              <p className="text-[11px] font-medium text-slate-500">Average Score</p>
+              <p className="text-lg font-extrabold text-[#178752] mt-0.5">
+                {averageScorePct !== null ? `${averageScorePct}%` : "—"}
+              </p>
+              <p className="text-[11px] text-slate-500 mt-1">
+                {data.metrics.submitted} of {data.metrics.total_assignments} submitted
+              </p>
+            </div>
+          </div>
+        </Link>
+      </div>
+
+      {/* Desktop & Tablet Layout (>= md) */}
+      <div className="hidden md:grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
       {/* Left Dark Navy Student Profile & Progress Rail */}
       <aside
         aria-label="Student Progress Summary"
@@ -143,7 +372,7 @@ export function StudentDashboard({ data }: { data: StudentDashboardResponse }) {
                 className="absolute top-0.5 right-0.5 h-3.5 w-3.5 rounded-full bg-emerald-400 ring-2 ring-[#111B3A]"
               />
             </div>
-            <h1 className="mt-2.5 text-base font-bold text-white tracking-tight">
+            <h1 className="mt-2.5 text-base font-bold text-white tracking-tight break-words [overflow-wrap:anywhere] max-w-full">
               {data.user.full_name}
             </h1>
             <p className="text-xs text-slate-400 truncate max-w-full mt-0.5">{data.user.email}</p>
@@ -210,12 +439,12 @@ export function StudentDashboard({ data }: { data: StudentDashboardResponse }) {
                   key={item.to}
                   to={item.to}
                   aria-current={isActive ? "page" : undefined}
-                  className={`group flex flex-col items-center gap-1.5 rounded-xl py-1 text-[11px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#60A5FA] ${
+                  className={`group flex min-h-11 flex-col items-center justify-center gap-1.5 rounded-xl py-1 text-[11px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#60A5FA] ${
                     isActive ? "font-semibold text-white" : "text-slate-300 hover:text-white"
                   }`}
                 >
                   <span
-                    className={`flex h-10 w-10 items-center justify-center rounded-full transition-colors ${
+                    className={`flex h-11 w-11 sm:h-10 sm:w-10 items-center justify-center rounded-full transition-colors ${
                       isActive
                         ? "bg-[#3478F6] text-white shadow-sm"
                         : "bg-white/10 text-slate-200 group-hover:bg-white/20"
@@ -267,7 +496,7 @@ export function StudentDashboard({ data }: { data: StudentDashboardResponse }) {
                       key={key}
                       type="button"
                       onClick={() => setActiveTab(key)}
-                      className={`px-2.5 py-1 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
+                      className={`inline-flex min-h-11 sm:min-h-0 items-center px-3 sm:px-2.5 py-2 sm:py-1 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
                         activeTab === key
                           ? "bg-[#E8F1FF] text-[#3478F6]"
                           : "text-[#64748B] hover:text-[#111B3A]"
@@ -280,7 +509,7 @@ export function StudentDashboard({ data }: { data: StudentDashboardResponse }) {
               </div>
               <Link
                 to={activeTab === "classes" ? "/classes" : activeTab === "upcoming" ? "/assignments" : "/submissions"}
-                className="text-xs font-semibold text-[#3478F6] hover:text-[#2563EB]"
+                className="inline-flex min-h-11 sm:min-h-0 items-center text-xs font-semibold text-[#3478F6] hover:text-[#2563EB]"
               >
                 View all &rarr;
               </Link>
@@ -301,7 +530,7 @@ export function StudentDashboard({ data }: { data: StudentDashboardResponse }) {
                     </p>
                     <Link
                       to="/classes"
-                      className="mt-3 inline-flex items-center gap-1 rounded-xl bg-[#E8F1FF] px-3.5 py-1.5 text-xs font-semibold text-[#3478F6] hover:bg-[#DCE8FF] transition-colors"
+                      className="mt-3 inline-flex min-h-11 sm:min-h-0 items-center gap-1 rounded-xl bg-[#E8F1FF] px-4 sm:px-3.5 py-2.5 sm:py-1.5 text-xs font-semibold text-[#3478F6] hover:bg-[#DCE8FF] transition-colors"
                     >
                       Join a Class &rarr;
                     </Link>
@@ -355,7 +584,7 @@ export function StudentDashboard({ data }: { data: StudentDashboardResponse }) {
                     </p>
                     <Link
                       to="/assignments"
-                      className="mt-3 inline-flex items-center gap-1 rounded-xl bg-[#E8F1FF] px-3.5 py-1.5 text-xs font-semibold text-[#3478F6] hover:bg-[#DCE8FF] transition-colors"
+                      className="mt-3 inline-flex min-h-11 sm:min-h-0 items-center gap-1 rounded-xl bg-[#E8F1FF] px-4 sm:px-3.5 py-2.5 sm:py-1.5 text-xs font-semibold text-[#3478F6] hover:bg-[#DCE8FF] transition-colors"
                     >
                       Open Assignments &rarr;
                     </Link>
@@ -406,7 +635,7 @@ export function StudentDashboard({ data }: { data: StudentDashboardResponse }) {
                   </p>
                   <Link
                     to="/submissions"
-                    className="mt-3 inline-flex items-center gap-1 rounded-xl bg-[#E8F1FF] px-3.5 py-1.5 text-xs font-semibold text-[#3478F6] hover:bg-[#DCE8FF] transition-colors"
+                    className="mt-3 inline-flex min-h-11 sm:min-h-0 items-center gap-1 rounded-xl bg-[#E8F1FF] px-4 sm:px-3.5 py-2.5 sm:py-1.5 text-xs font-semibold text-[#3478F6] hover:bg-[#DCE8FF] transition-colors"
                   >
                     View Submissions &rarr;
                   </Link>
@@ -457,7 +686,7 @@ export function StudentDashboard({ data }: { data: StudentDashboardResponse }) {
               </span>
             </CardHeader>
             <CardContent>
-              <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 sm:gap-4 items-center">
+              <div className="grid grid-cols-2 md:grid-cols-5 gap-3 md:gap-4 items-center">
                 <div className="min-w-0 flex flex-col items-center text-center gap-1">
                   <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[#E8F1FF] text-[#3478F6]">
                     <ClipboardList className="h-4 w-4" />
@@ -471,7 +700,7 @@ export function StudentDashboard({ data }: { data: StudentDashboardResponse }) {
                   </span>
                 </div>
 
-                <div className="flex flex-col items-center text-center gap-1">
+                <div className="min-w-0 flex flex-col items-center text-center gap-1">
                   <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[#E7F8F0] text-[#10B981]">
                     <CheckCircle2 className="h-4 w-4" />
                   </span>
@@ -485,7 +714,7 @@ export function StudentDashboard({ data }: { data: StudentDashboardResponse }) {
                 </div>
 
                 {/* Center Highlight Circle */}
-                <div className="col-span-2 sm:col-span-1 flex justify-center">
+                <div className="col-span-2 md:col-span-1 flex justify-center">
                   <div className="flex h-28 w-28 flex-col items-center justify-center rounded-full bg-gradient-to-b from-white to-[#EEF4FF] border-2 border-[#E5ECFA] shadow-sm text-center px-2">
                     <span className="text-[10px] font-semibold text-[#64748B]">Released</span>
                     <span className="text-2xl font-extrabold text-[#111B3A] leading-tight">
@@ -495,7 +724,7 @@ export function StudentDashboard({ data }: { data: StudentDashboardResponse }) {
                   </div>
                 </div>
 
-                <div className="flex flex-col items-center text-center gap-1">
+                <div className="min-w-0 flex flex-col items-center text-center gap-1">
                   <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[#FFF1E4] text-[#F59E0B]">
                     <Star className="h-4 w-4" />
                   </span>
@@ -510,7 +739,7 @@ export function StudentDashboard({ data }: { data: StudentDashboardResponse }) {
                   </span>
                 </div>
 
-                <div className="flex flex-col items-center text-center gap-1">
+                <div className="min-w-0 flex flex-col items-center text-center gap-1">
                   <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[#F1EAFE] text-[#7C3AED]">
                     <Clock className="h-4 w-4" />
                   </span>
@@ -542,11 +771,11 @@ export function StudentDashboard({ data }: { data: StudentDashboardResponse }) {
               </span>
             </CardHeader>
             <CardContent className="space-y-4">
-              <div className="grid grid-cols-7 gap-1.5 text-center">
+              <div className="grid grid-cols-7 gap-1 sm:gap-1.5 text-center">
                 {weekDays.map((d) => (
                   <div
                     key={d.key}
-                    className={`rounded-xl py-2 px-1 transition-colors ${
+                    className={`min-w-0 rounded-xl py-2 px-0.5 sm:px-1 transition-colors ${
                       d.isToday
                         ? "bg-[#111B3A] text-white shadow-xs"
                         : "bg-[#F5F8FF]/70 text-[#111B3A]"
@@ -615,7 +844,7 @@ export function StudentDashboard({ data }: { data: StudentDashboardResponse }) {
               <CardTitle>Upcoming Deadlines</CardTitle>
               <Link
                 to="/assignments"
-                className="text-xs font-semibold text-[#3478F6] hover:text-[#2563EB]"
+                className="inline-flex min-h-11 sm:min-h-0 items-center text-xs font-semibold text-[#3478F6] hover:text-[#2563EB]"
               >
                 View all &rarr;
               </Link>
@@ -630,7 +859,7 @@ export function StudentDashboard({ data }: { data: StudentDashboardResponse }) {
                   <p className="mt-1 text-xs text-[#64748B]">No pending deadlines right now.</p>
                   <Link
                     to="/assignments"
-                    className="mt-3 inline-flex items-center gap-1 rounded-xl bg-[#E8F1FF] px-3.5 py-1.5 text-xs font-semibold text-[#3478F6] hover:bg-[#DCE8FF] transition-colors"
+                    className="mt-3 inline-flex min-h-11 sm:min-h-0 items-center gap-1 rounded-xl bg-[#E8F1FF] px-4 sm:px-3.5 py-2.5 sm:py-1.5 text-xs font-semibold text-[#3478F6] hover:bg-[#DCE8FF] transition-colors"
                   >
                     Open Assignments &rarr;
                   </Link>
@@ -693,7 +922,7 @@ export function StudentDashboard({ data }: { data: StudentDashboardResponse }) {
             <div className="flex items-center justify-between gap-3">
               <Link
                 to="/assignments"
-                className="inline-flex items-center gap-1.5 rounded-full bg-[#111B3A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1E2B58] transition-colors"
+                className="inline-flex min-h-11 sm:min-h-0 items-center gap-1.5 rounded-full bg-[#111B3A] px-4 py-2.5 sm:py-2 text-xs font-semibold text-white hover:bg-[#1E2B58] transition-colors"
               >
                 <span>Open Assignments</span>
                 <span>&rarr;</span>
@@ -706,5 +935,6 @@ export function StudentDashboard({ data }: { data: StudentDashboardResponse }) {
         </div>
       </div>
     </div>
+    </>
   );
 }

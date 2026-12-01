@@ -72,5 +72,51 @@ describe("FilePreviewDialog", () => {
       expect(revokeSpy).toHaveBeenCalledWith("blob:late-url");
     });
   });
+
+  it("renders Open in New Tab and optional Download actions and handles missing previewUrl", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    vi.spyOn(apiClient, "fetchAuthenticatedPreview").mockResolvedValueOnce({
+      objectUrl: "blob:pdf-with-dl",
+      contentType: "application/pdf",
+    });
+    const downloadSpy = vi
+      .spyOn(apiClient, "downloadAuthenticatedFile")
+      .mockResolvedValue("lab1.pdf");
+
+    const { rerender } = render(
+      <FilePreviewDialog
+        open
+        title="lab1.pdf"
+        previewUrl="/api/preview/10"
+        downloadUrl="/api/download/10"
+        fileName="lab1.pdf"
+        onClose={() => {}}
+      />
+    );
+
+    const openLink = await screen.findByRole("link", { name: /open in new tab/i });
+    expect(openLink).toHaveAttribute("href", "blob:pdf-with-dl");
+    expect(openLink).toHaveAttribute("target", "_blank");
+    expect(openLink).toHaveAttribute("rel", "noopener noreferrer");
+
+    await user.click(screen.getByRole("button", { name: /^download$/i }));
+    expect(downloadSpy).toHaveBeenCalledWith("/api/download/10", "lab1.pdf");
+
+    rerender(
+      <FilePreviewDialog
+        open
+        title="archive.zip"
+        previewUrl={null}
+        downloadUrl="/api/download/11"
+        fileName="archive.zip"
+        onClose={() => {}}
+      />
+    );
+
+    expect(screen.getByText(/preview unavailable/i)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /download file/i }));
+    expect(downloadSpy).toHaveBeenCalledWith("/api/download/11", "archive.zip");
+  });
 });
 

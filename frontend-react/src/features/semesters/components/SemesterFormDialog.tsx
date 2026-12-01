@@ -175,7 +175,7 @@ export function SemesterFormDialog({
             </label>
             <select
               id="sem-status"
-              className="h-10 rounded-[10px] border border-slate-200 bg-white px-3 text-sm text-slate-900 outline-none focus:border-[#3478F6]"
+              className="h-11 sm:h-10 rounded-[10px] border border-slate-200 bg-white px-3 text-base sm:text-sm text-slate-900 outline-none focus:border-[#3478F6]"
               {...register("status")}
             >
               <option value="active">Active</option>
@@ -185,7 +185,7 @@ export function SemesterFormDialog({
           </div>
         </div>
 
-        <div className="flex justify-end gap-2.5 pt-2">
+        <div className="flex flex-wrap justify-end gap-2.5 pt-2">
           <Button type="button" variant="secondary" onClick={onClose} disabled={isPending}>
             Cancel
           </Button>

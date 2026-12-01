@@ -83,7 +83,7 @@ export function TeacherClassesPage() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
@@ -140,7 +140,7 @@ export function TeacherClassesPage() {
               onChange={(e) => setSearchTerm(e.target.value)}
               placeholder="Search classes..."
               aria-label="Search classes"
-              className="h-10 w-full rounded-[10px] border border-slate-200 bg-white pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 outline-none focus:border-[#3478F6]"
+              className="h-11 sm:h-10 w-full rounded-[10px] border border-slate-200 bg-white pl-9 pr-3 text-base sm:text-sm text-slate-900 placeholder:text-slate-400 outline-none focus:border-[#3478F6]"
             />
           </div>
 
@@ -148,7 +148,7 @@ export function TeacherClassesPage() {
             aria-label="Filter by semester"
             value={semesterFilter}
             onChange={(e) => setSemesterFilter(e.target.value)}
-            className="h-10 rounded-[10px] border border-slate-200 bg-white px-3 text-sm text-slate-700 outline-none focus:border-[#3478F6]"
+            className="h-11 sm:h-10 rounded-[10px] border border-slate-200 bg-white px-3 text-base sm:text-sm text-slate-700 outline-none focus:border-[#3478F6]"
           >
             <option value="all">All Semesters</option>
             {semesters.map((sem) => (
@@ -211,11 +211,13 @@ export function TeacherClassesPage() {
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
           {filtered.map((cls) => (
-            <Card key={cls.id} className="p-5 flex flex-col justify-between gap-4">
+            <Card key={cls.id} className="flex flex-col justify-between gap-4">
               <div className="space-y-2.5">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <h2 className="text-base font-bold text-slate-900 truncate">{cls.name}</h2>
+                    <h2 className="text-base font-bold text-slate-900 break-words [overflow-wrap:anywhere]">
+                      {cls.name}
+                    </h2>
                     {cls.semester_name ? (
                       <Badge tone="blue" className="mt-1">
                         {cls.semester_name}
@@ -226,7 +228,7 @@ export function TeacherClassesPage() {
                     type="button"
                     onClick={() => void handleCopy(cls)}
                     title="Copy invite code"
-                    className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50/80 px-2.5 py-1 text-xs font-extrabold tracking-wider text-emerald-900 hover:bg-emerald-100 shrink-0"
+                    className="inline-flex min-h-11 sm:min-h-0 items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50/80 px-2.5 py-2 sm:py-1 text-xs font-extrabold tracking-wider text-emerald-900 hover:bg-emerald-100 shrink-0 cursor-pointer"
                   >
                     {cls.join_code}
                     {copiedId === cls.id ? (
@@ -253,7 +255,7 @@ export function TeacherClassesPage() {
                 </div>
               </div>
 
-              <div className="flex items-center justify-between gap-2 pt-3 border-t border-slate-200/70">
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-200/70">
                 <Button variant="secondary" size="sm" onClick={() => setInspectTarget(cls)}>
                   <Eye className="h-3.5 w-3.5" />
                   Students &amp; Details
@@ -303,7 +305,7 @@ export function TeacherClassesPage() {
         title="Delete Class"
         description={`Are you sure you want to delete "${deleteTarget?.name ?? ""}"? Enrolled students and class associations will be removed.`}
       >
-        <div className="flex justify-end gap-2.5 pt-2">
+        <div className="flex flex-wrap justify-end gap-2.5 pt-2">
           <Button variant="secondary" onClick={() => setDeleteTarget(null)}>
             Cancel
           </Button>

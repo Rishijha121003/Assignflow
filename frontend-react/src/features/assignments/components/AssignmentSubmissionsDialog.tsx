@@ -32,7 +32,7 @@ export function SubmissionVersionList({ submissionId }: { submissionId: number }
       {verError ? <p className="text-xs font-medium text-red-600">{verError}</p> : null}
       {data.map((ver) => (
         <div key={ver.id} className="flex items-center justify-between gap-2 text-xs text-slate-600">
-          <span>
+          <span className="min-w-0 break-all">
             v{ver.version_number} &middot; {ver.file_name} ({Math.max(1, Math.round(ver.file_size / 1024))} KB)
           </span>
           {ver.download_url ? (
@@ -44,7 +44,7 @@ export function SubmissionVersionList({ submissionId }: { submissionId: number }
                   setVerError(err instanceof Error ? err.message : "Failed to download version.")
                 );
               }}
-              className="font-semibold text-emerald-700 hover:underline cursor-pointer"
+              className="inline-flex min-h-11 sm:min-h-0 items-center px-2 sm:px-0 shrink-0 font-semibold text-emerald-700 hover:underline cursor-pointer"
             >
               Download
             </button>
@@ -225,7 +225,7 @@ export function SubmissionGradeRow({
           />
         </div>
         <div className="sm:col-span-4 flex flex-wrap items-center gap-2 sm:justify-end">
-          <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 cursor-pointer mr-1">
+          <label className="inline-flex min-h-11 sm:min-h-0 items-center gap-1.5 text-xs font-medium text-slate-600 cursor-pointer mr-1">
             <input
               type="checkbox"
               checked={isDraft}
@@ -265,6 +265,8 @@ export function SubmissionGradeRow({
         open={previewOpen}
         title={submission.file_name}
         previewUrl={submission.preview_url}
+        downloadUrl={submission.download_url}
+        fileName={submission.file_name}
         onClose={() => setPreviewOpen(false)}
       />
     </div>
@@ -302,7 +304,7 @@ export function AssignmentSubmissionsDialog({
       onClose={onClose}
       title={`Submissions — ${assignment.title}`}
       description={`${assignment.class_name || assignment.subject} · Max ${assignment.max_marks} marks`}
-      className="flex flex-col max-w-4xl max-h-[90vh] overflow-hidden"
+      className="flex flex-col max-w-4xl overflow-hidden"
       bodyClassName="flex-1 min-h-0 overflow-y-auto pr-1"
     >
       <div className="space-y-4">

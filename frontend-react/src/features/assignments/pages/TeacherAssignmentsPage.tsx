@@ -180,7 +180,7 @@ export function TeacherAssignmentsPage() {
               onChange={(e) => setSearchTerm(e.target.value)}
               placeholder="Search by title or subject..."
               aria-label="Search assignments"
-              className="h-10 w-full rounded-[10px] border border-slate-200 bg-white pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 outline-none focus:border-[#3478F6]"
+              className="h-11 sm:h-10 w-full rounded-[10px] border border-slate-200 bg-white pl-9 pr-3 text-base sm:text-sm text-slate-900 placeholder:text-slate-400 outline-none focus:border-[#3478F6]"
             />
           </div>
 
@@ -188,7 +188,7 @@ export function TeacherAssignmentsPage() {
             aria-label="Filter by class"
             value={classFilter}
             onChange={(e) => setClassFilter(e.target.value)}
-            className="h-10 rounded-[10px] border border-slate-200 bg-white px-3 text-sm text-slate-700 outline-none focus:border-[#3478F6]"
+            className="h-11 sm:h-10 rounded-[10px] border border-slate-200 bg-white px-3 text-base sm:text-sm text-slate-700 outline-none focus:border-[#3478F6]"
           >
             <option value="all">All Classes</option>
             {classes.map((cls) => (
@@ -202,7 +202,7 @@ export function TeacherAssignmentsPage() {
             aria-label="Filter by status"
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
-            className="h-10 rounded-[10px] border border-slate-200 bg-white px-3 text-sm text-slate-700 outline-none focus:border-[#3478F6]"
+            className="h-11 sm:h-10 rounded-[10px] border border-slate-200 bg-white px-3 text-base sm:text-sm text-slate-700 outline-none focus:border-[#3478F6]"
           >
             <option value="all">All Statuses</option>
             <option value="active">Active</option>
@@ -214,7 +214,7 @@ export function TeacherAssignmentsPage() {
             aria-label="Filter by due date"
             value={dueFilter}
             onChange={(e) => setDueFilter(e.target.value)}
-            className="h-10 rounded-[10px] border border-slate-200 bg-white px-3 text-sm text-slate-700 outline-none focus:border-[#3478F6]"
+            className="h-11 sm:h-10 rounded-[10px] border border-slate-200 bg-white px-3 text-base sm:text-sm text-slate-700 outline-none focus:border-[#3478F6]"
           >
             <option value="all">Any Due Date</option>
             <option value="upcoming">Upcoming</option>
@@ -378,10 +378,12 @@ export function TeacherAssignmentsPage() {
                     className="rounded-xl border border-slate-200/80 bg-white/80 p-4 space-y-3"
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <p className="font-bold text-slate-900">{item.title}</p>
-                        <p className="text-xs text-slate-500 mt-0.5">
-                          {item.class_name || "Standalone"} &middot; {item.subject}
+                      <div className="min-w-0">
+                        <p className="font-bold text-slate-900 break-words [overflow-wrap:anywhere]">
+                          {item.title}
+                        </p>
+                        <p className="text-xs text-slate-500 mt-0.5 break-words [overflow-wrap:anywhere]">
+                          {item.class_name || "Standalone"} &middot; {item.subject} &middot; Unit {item.unit}
                         </p>
                       </div>
                       <Badge tone={getStatusBadgeTone(item.status)} className="capitalize shrink-0">
@@ -404,10 +406,31 @@ export function TeacherAssignmentsPage() {
                       >
                         Submissions &amp; Grade
                       </Button>
+                      {item.download_url ? (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => {
+                            setActionError(null);
+                            void downloadAuthenticatedFile(
+                              item.download_url!,
+                              item.file_name || `assignment_${item.id}.pdf`
+                            ).catch((err) =>
+                              setActionError(
+                                err instanceof Error ? err.message : "Failed to download PDF."
+                              )
+                            );
+                          }}
+                        >
+                          <Download className="h-3.5 w-3.5" />
+                          Question PDF
+                        </Button>
+                      ) : null}
                       {item.status === "draft" ? (
                         <Button
                           variant="primary"
                           size="sm"
+                          disabled={publishMutation.isPending}
                           onClick={() => void handlePublish(item)}
                         >
                           Publish

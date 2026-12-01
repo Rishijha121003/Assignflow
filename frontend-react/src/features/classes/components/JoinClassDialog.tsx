@@ -64,7 +64,7 @@ export function JoinClassDialog({ open, onClose }: JoinClassDialogProps) {
           {...register("join_code")}
         />
 
-        <div className="flex justify-end gap-2.5 pt-2">
+        <div className="flex flex-wrap justify-end gap-2.5 pt-2">
           <Button
             type="button"
             variant="secondary"

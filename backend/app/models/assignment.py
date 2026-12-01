@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, Text, DateTime, ForeignKey, Float, Boolean, CheckConstraint, UniqueConstraint, func
+from sqlalchemy import Column, Integer, String, Text, DateTime, ForeignKey, Float, Boolean, CheckConstraint, UniqueConstraint, Enum, func
 from sqlalchemy.orm import relationship
 from app.db.session import Base
 
@@ -76,6 +76,7 @@ class Assignment(Base):
     file_path = Column(String(500), nullable=True)
     file_name = Column(String(255), nullable=True)
     file_size = Column(Integer, nullable=True)
+    storage_backend = Column(Enum("local", "s3", name="storage_backend_enum"), nullable=True, default="local")
 
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     updated_at = Column(

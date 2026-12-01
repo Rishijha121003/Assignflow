@@ -70,7 +70,7 @@ export function ClassDetailsDialog({ cls, isTeacher, onClose }: ClassDetailsDial
       onClose={onClose}
       title={cls.name}
       description={cls.description || "Class overview, subjects, and coursework."}
-      className="max-w-3xl max-h-[90vh] overflow-y-auto"
+      className="max-w-3xl"
     >
       <div className="space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200/80 bg-slate-50/75 px-4 py-3">
@@ -120,20 +120,21 @@ export function ClassDetailsDialog({ cls, isTeacher, onClose }: ClassDetailsDial
           )}
 
           {isTeacher ? (
-            <form onSubmit={(e) => void handleAddSubject(e)} className="flex flex-wrap gap-2 pt-1">
+            <form onSubmit={(e) => void handleAddSubject(e)} className="flex flex-col sm:flex-row sm:flex-wrap gap-2 pt-1">
               <input
                 type="text"
                 value={subjectName}
                 onChange={(e) => setSubjectName(e.target.value)}
                 placeholder="Add subject (e.g. Compiler Design)..."
                 aria-label="New subject name"
-                className="h-9 flex-1 min-w-[200px] rounded-[10px] border border-slate-200 bg-white px-3 text-xs text-slate-900 placeholder:text-slate-400 outline-none focus:border-[#3478F6]"
+                className="h-11 sm:h-9 w-full sm:w-auto sm:flex-1 sm:min-w-[200px] rounded-[10px] border border-slate-200 bg-white px-3 text-base sm:text-xs text-slate-900 placeholder:text-slate-400 outline-none focus:border-[#3478F6]"
               />
               <Button
                 type="submit"
                 variant="secondary"
                 size="sm"
                 disabled={addSubjectMutation.isPending}
+                className="w-full sm:w-auto"
               >
                 <Plus className="h-3.5 w-3.5" />
                 Add Subject
@@ -166,13 +167,17 @@ export function ClassDetailsDialog({ cls, isTeacher, onClose }: ClassDetailsDial
                 {studentsQuery.data.map((st) => (
                   <div
                     key={st.id}
-                    className="px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs"
+                    className="px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 sm:gap-3 text-xs"
                   >
-                    <div>
-                      <p className="font-semibold text-slate-900">{st.full_name}</p>
-                      <p className="text-slate-500">{st.email}</p>
+                    <div className="min-w-0">
+                      <p className="font-semibold text-slate-900 break-words [overflow-wrap:anywhere]">
+                        {st.full_name}
+                      </p>
+                      <p className="text-slate-500 break-words [overflow-wrap:anywhere]">
+                        {st.email}
+                      </p>
                     </div>
-                    <span className="text-slate-400">
+                    <span className="text-slate-400 shrink-0">
                       Joined {new Date(st.enrolled_at).toLocaleDateString()}
                     </span>
                   </div>
@@ -183,12 +188,15 @@ export function ClassDetailsDialog({ cls, isTeacher, onClose }: ClassDetailsDial
         ) : null}
 
         <div className="space-y-2.5">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
               <FileText className="h-4 w-4 text-emerald-700" />
               Class Assignments ({assignmentsQuery.data?.length ?? 0})
             </h3>
-            <Link to="/assignments" className="text-xs font-semibold text-emerald-700 hover:underline">
+            <Link
+              to="/assignments"
+              className="inline-flex min-h-11 sm:min-h-0 items-center text-xs font-semibold text-emerald-700 hover:underline"
+            >
               Open Assignments &rarr;
             </Link>
           </div>
@@ -206,12 +214,14 @@ export function ClassDetailsDialog({ cls, isTeacher, onClose }: ClassDetailsDial
                   className="px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs"
                 >
                   <div className="min-w-0">
-                    <p className="font-semibold text-slate-900 truncate">{a.title}</p>
+                    <p className="font-semibold text-slate-900 break-words [overflow-wrap:anywhere]">
+                      {a.title}
+                    </p>
                     <p className="text-slate-500">
                       {a.subject} &middot; Due {new Date(a.due_date).toLocaleDateString()}
                     </p>
                   </div>
-                  <Badge tone={a.status === "active" ? "emerald" : "neutral"} className="capitalize">
+                  <Badge tone={a.status === "active" ? "emerald" : "neutral"} className="capitalize shrink-0">
                     {a.status}
                   </Badge>
                 </div>

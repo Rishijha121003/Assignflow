@@ -26,6 +26,7 @@ from app.schemas.resource import (
     ClassResourceCreate,
     ClassResourceResponse,
 )
+from app.services.file_serving import serve_resource_file
 
 logger = logging.getLogger("assignflow.resources")
 router = APIRouter(prefix="", tags=["resources"])
@@ -267,14 +268,5 @@ def download_class_resource(
         if not is_enrolled:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You are not enrolled in this class.")
 
-    file_p = Path(resource.file_path)
-    if not file_p.exists():
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="File missing on server.")
-
-    return FileResponse(
-        path=str(file_p),
-        filename=resource.file_name or "resource.pdf",
-        media_type="application/octet-stream",
-        content_disposition_type="attachment",
-    )
+    return serve_resource_file(resource, content_disposition="attachment")
 

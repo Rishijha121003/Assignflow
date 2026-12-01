@@ -5,6 +5,7 @@ from sqlalchemy import (
     Text,
     DateTime,
     ForeignKey,
+    Enum,
     func,
 )
 from sqlalchemy.orm import relationship
@@ -39,6 +40,7 @@ class ClassResource(Base):
     file_path = Column(String(500), nullable=True)
     file_name = Column(String(255), nullable=True)
     file_size = Column(Integer, nullable=True)
+    storage_backend = Column(Enum("local", "s3", name="storage_backend_enum"), nullable=True, default="local")
     external_url = Column(String(500), nullable=True)
 
     uploaded_by_id = Column(

@@ -27,10 +27,10 @@ export function TableRow({ className, ...props }: HTMLAttributes<HTMLTableRowEle
 }
 
 export function TableHeaderCell({ className, ...props }: ThHTMLAttributes<HTMLTableCellElement>) {
-  return <th className={cn("px-4 py-3 font-semibold", className)} {...props} />;
+  return <th className={cn("px-3 py-2.5 sm:px-4 sm:py-3 font-semibold", className)} {...props} />;
 }
 
 export function TableCell({ className, ...props }: TdHTMLAttributes<HTMLTableCellElement>) {
-  return <td className={cn("px-4 py-3.5 text-[#111B3A] align-middle", className)} {...props} />;
+  return <td className={cn("px-3 py-3 sm:px-4 sm:py-3.5 text-[#111B3A] align-middle", className)} {...props} />;
 }
 

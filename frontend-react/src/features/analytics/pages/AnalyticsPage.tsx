@@ -3,13 +3,16 @@ import {
   Award,
   BarChart3,
   CheckCircle2,
+  ChevronLeft,
   ClipboardList,
   MessageSquare,
+  SlidersHorizontal,
   TrendingUp,
   Trophy,
   Users,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/Card";
 import { Badge, EmptyState, ErrorState, LoadingState } from "@/components/ui/StateFeedback";
 import {
@@ -32,6 +35,7 @@ import {
 
 export function AnalyticsPage() {
   const { user } = useAuth();
+  const navigate = useNavigate();
   const isTeacher = user?.role === "teacher";
 
   const classesQuery = useClassesList(Boolean(user));
@@ -39,6 +43,8 @@ export function AnalyticsPage() {
 
   const [selectedClassId, setSelectedClassId] = useState<number | null>(null);
   const [selectedSubject, setSelectedSubject] = useState<string>("");
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
+  const [timeframe, setTimeframe] = useState<"week" | "month" | "all">("month");
 
   useEffect(() => {
     if (selectedClassId === null && classes.length > 0) {
@@ -83,9 +89,65 @@ export function AnalyticsPage() {
     : 0;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-6">
+      {/* Mobile Overview Top Bar (< md) */}
+      <div className="md:hidden space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => navigate(-1)}
+            aria-label="Go back"
+            className="flex h-11 w-11 items-center justify-center rounded-full border border-[#E6E3F5] bg-white text-[#111B3A] shadow-2xs cursor-pointer"
+          >
+            <ChevronLeft className="h-5 w-5" />
+          </button>
+          <h1 className="text-lg font-extrabold text-[#111B3A] tracking-tight">Overview</h1>
+          <button
+            type="button"
+            onClick={() => setMobileFiltersOpen((prev) => !prev)}
+            aria-label="Toggle filters"
+            aria-expanded={mobileFiltersOpen}
+            className={`flex h-11 w-11 items-center justify-center rounded-full border shadow-2xs cursor-pointer ${
+              mobileFiltersOpen
+                ? "border-[#2E1A6B] bg-[#2E1A6B] text-white"
+                : "border-[#E6E3F5] bg-white text-[#111B3A]"
+            }`}
+          >
+            <SlidersHorizontal className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div
+          className="grid grid-cols-3 rounded-full border border-[#E6E3F5] bg-white p-1 shadow-2xs"
+          role="tablist"
+          aria-label="Overview timeframe"
+        >
+          {(
+            [
+              ["week", "Week"],
+              ["month", "Month"],
+              ["all", "All Time"],
+            ] as const
+          ).map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              role="tab"
+              aria-selected={timeframe === key}
+              onClick={() => setTimeframe(key)}
+              className={`min-h-10 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
+                timeframe === key ? "bg-[#2E1A6B] text-white shadow-xs" : "text-slate-600"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Desktop Header (>= md) + Collapsible Mobile Filters */}
       <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
-        <div>
+        <div className="hidden md:block">
           <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
             Analytics
           </h1>
@@ -97,7 +159,11 @@ export function AnalyticsPage() {
           <div className="h-[3px] w-9 rounded-full bg-[#3478F6] mt-2.5" />
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div
+          className={`${
+            mobileFiltersOpen ? "flex" : "hidden md:flex"
+          } flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2.5`}
+        >
           <select
             aria-label="Select class"
             value={selectedClassId ?? ""}
@@ -106,7 +172,7 @@ export function AnalyticsPage() {
               setSelectedClassId(val);
               setSelectedSubject("");
             }}
-            className="h-10 rounded-[10px] border border-slate-200 bg-white px-3 text-sm text-slate-800 outline-none focus:border-[#3478F6]"
+            className="h-11 sm:h-10 w-full sm:w-auto rounded-[10px] border border-slate-200 bg-white px-3 text-base sm:text-sm text-slate-800 outline-none focus:border-[#3478F6]"
           >
             {classes.length === 0 ? (
               <option value="">No classes available</option>
@@ -123,7 +189,7 @@ export function AnalyticsPage() {
             aria-label="Select subject"
             value={selectedSubject}
             onChange={(e) => setSelectedSubject(e.target.value)}
-            className="h-10 rounded-[10px] border border-slate-200 bg-white px-3 text-sm text-slate-800 outline-none focus:border-[#3478F6]"
+            className="h-11 sm:h-10 w-full sm:w-auto rounded-[10px] border border-slate-200 bg-white px-3 text-base sm:text-sm text-slate-800 outline-none focus:border-[#3478F6]"
           >
             <option value="">All Subjects</option>
             {subjects.map((sub) => (

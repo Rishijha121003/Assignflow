@@ -24,8 +24,8 @@ export function DashboardHeader({
 
   return (
     <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-      <div>
-        <h1 className="text-2xl sm:text-[28px] font-extrabold text-[#111B3A] tracking-tight">
+      <div className="min-w-0">
+        <h1 className="text-2xl sm:text-[28px] font-extrabold text-[#111B3A] tracking-tight break-words [overflow-wrap:anywhere]">
           Welcome back, {firstName}! <span aria-hidden="true">👋</span>
         </h1>
         <p className="text-sm text-[#64748B] mt-1">{subtitle}</p>

@@ -9,6 +9,7 @@ from sqlalchemy import (
     ForeignKey,
     UniqueConstraint,
     CheckConstraint,
+    Enum,
     func,
 )
 from sqlalchemy.orm import relationship
@@ -49,6 +50,7 @@ class Submission(Base):
     file_path = Column(String(500), nullable=False)
     file_name = Column(String(255), nullable=False)
     file_size = Column(Integer, nullable=False)
+    storage_backend = Column(Enum("local", "s3", name="storage_backend_enum"), nullable=False, default="local")
     notes = Column(Text, nullable=True)
     submitted_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     is_late = Column(Boolean, default=False, nullable=False)

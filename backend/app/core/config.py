@@ -1,6 +1,6 @@
 from typing import Optional
 from pathlib import Path
-from pydantic import model_validator
+from pydantic import model_validator, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Base directory of the project
@@ -31,6 +31,18 @@ class Settings(BaseSettings):
     RESOURCES_UPLOAD_DIR: Path = BASE_DIR / "backend" / "app" / "uploads" / "resources"
     MAX_UPLOAD_SIZE_MB: int = 10
 
+    # S3 / Object Storage configuration
+    STORAGE_BACKEND: str = "local"  # "local" or "s3"
+    S3_ENDPOINT_URL: Optional[str] = None
+    S3_ACCESS_KEY_ID: Optional[str] = None
+    S3_SECRET_ACCESS_KEY: Optional[str] = None
+    S3_REGION: Optional[str] = None
+    S3_BUCKET: Optional[str] = None
+    S3_STAGING_PREFIX: str = "staging/"
+    S3_SUBMISSIONS_PREFIX: str = "submissions/"
+    S3_ASSIGNMENTS_PREFIX: str = "assignments/"
+    S3_RESOURCES_PREFIX: str = "resources/"
+
     # Email / SMTP configuration (configurable provider with safe fallback)
     SMTP_HOST: str = ""
     SMTP_PORT: int = 587
@@ -49,6 +61,13 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         extra="ignore",
     )
+
+    @field_validator("STORAGE_BACKEND")
+    @classmethod
+    def validate_storage_backend(cls, v: str) -> str:
+        if v not in ("local", "s3"):
+            raise ValueError("STORAGE_BACKEND must be 'local' or 's3'")
+        return v
 
     @model_validator(mode="after")
     def validate_production_settings(self) -> "Settings":
@@ -86,6 +105,19 @@ class Settings(BaseSettings):
                 raise ValueError(f"Insecure DEBUG mode: DEBUG must be set to False in {env}.")
             if self.ALLOWED_ORIGINS == "*" or not self.ALLOWED_ORIGINS.strip():
                 raise ValueError(f"Insecure ALLOWED_ORIGINS: Wildcard origins ('*') are prohibited in {env}.")
+
+            # Validate S3 settings if using S3 backend in production
+            if self.STORAGE_BACKEND == "s3":
+                if not self.S3_ENDPOINT_URL or not self.S3_ENDPOINT_URL.strip():
+                    raise ValueError("S3_ENDPOINT_URL must be set when STORAGE_BACKEND=s3")
+                if not self.S3_ACCESS_KEY_ID or not self.S3_ACCESS_KEY_ID.strip():
+                    raise ValueError("S3_ACCESS_KEY_ID must be set when STORAGE_BACKEND=s3")
+                if not self.S3_SECRET_ACCESS_KEY or not self.S3_SECRET_ACCESS_KEY.strip():
+                    raise ValueError("S3_SECRET_ACCESS_KEY must be set when STORAGE_BACKEND=s3")
+                if not self.S3_REGION or not self.S3_REGION.strip():
+                    raise ValueError("S3_REGION must be set when STORAGE_BACKEND=s3")
+                if not self.S3_BUCKET or not self.S3_BUCKET.strip():
+                    raise ValueError("S3_BUCKET must be set when STORAGE_BACKEND=s3")
         return self
 
 

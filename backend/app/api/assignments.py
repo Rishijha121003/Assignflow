@@ -39,6 +39,8 @@ from app.models.extension import DeadlineExtension
 from app.models.correction import SubmissionHistory
 from app.services.notification_service import create_notification
 from app.services.policy_service import resolve_effective_policy
+from app.services.file_serving import serve_assignment_pdf, serve_submission_file, serve_submission_version, delete_file
+from app.services.storage_backends import get_storage_backend
 from app.schemas.assignment import (
     AssignmentCreate,
     AssignmentUpdate,
@@ -54,14 +56,16 @@ from app.schemas.submission import (
 router = APIRouter(prefix="/assignments", tags=["assignments"])
 
 
-def validate_and_save_pdf(file: UploadFile) -> tuple[str, str, int]:
+def validate_and_save_pdf(file: UploadFile) -> tuple[str, str, int, str]:
     """
     Validates that the uploaded file:
     1. Is non-empty.
     2. Does not exceed settings.max_upload_size_bytes.
     3. Contains valid PDF magic bytes (%PDF-).
-    Saves to a safe, uniquely-named path in settings.UPLOAD_DIR.
-    Returns: (stored_file_path, sanitized_original_filename, file_size_in_bytes)
+    Saves to the configured storage backend (local or S3).
+    Returns: (stored_file_path_or_key, sanitized_original_filename, file_size_in_bytes, storage_backend)
+    - For local backend: returns absolute file path
+    - For S3 backend: returns S3 object key
     """
     if not file.filename:
         raise HTTPException(
@@ -98,12 +102,11 @@ def validate_and_save_pdf(file: UploadFile) -> tuple[str, str, int]:
             detail="Invalid file format: file must be a valid PDF document (missing %PDF- header).",
         )
 
-    # Ensure upload directory exists
-    settings.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    storage = get_storage_backend()
+    storage_backend = settings.STORAGE_BACKEND
 
-    # Generate a unique, safe filename for local storage
+    # Generate a unique, safe filename
     safe_stored_name = f"{uuid.uuid4().hex}.pdf"
-    target_path = settings.UPLOAD_DIR / safe_stored_name
 
     # Sanitize the original filename for presentation/download headers
     original_stem = Path(file.filename).name
@@ -111,17 +114,41 @@ def validate_and_save_pdf(file: UploadFile) -> tuple[str, str, int]:
     if not clean_display_name.lower().endswith(".pdf"):
         clean_display_name += ".pdf"
 
-    # Write file to disk
+    # Determine storage path/key based on backend
+    if settings.STORAGE_BACKEND == "s3":
+        # S3 uses key-based paths with prefix
+        key = f"{settings.S3_ASSIGNMENTS_PREFIX.rstrip('/')}/{safe_stored_name}"
+        stored_path = key  # For S3, store the key
+    else:
+        # Local backend uses absolute paths
+        settings.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+        target_path = settings.UPLOAD_DIR / safe_stored_name
+        key = str(target_path)
+        stored_path = str(target_path)  # For local, store absolute path
+
+    # Write file to storage backend
     try:
-        with open(target_path, "wb") as f:
-            f.write(contents)
+        storage.write_staging(key, contents)
     except Exception as exc:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to store file on disk: {str(exc)}",
+            detail=f"Failed to store file: {str(exc)}",
         )
 
-    return str(target_path), clean_display_name, file_size
+    # Verify the write (HEAD check)
+    try:
+        head = storage.head(key)
+        if head.get("size", 0) != file_size:
+            raise RuntimeError(f"Staged object size mismatch: expected {file_size}, got {head.get('size')}")
+    except Exception as e:
+        # Clean up on verification failure
+        try:
+            storage.delete(key)
+        except Exception:
+            pass
+        raise RuntimeError(f"Staged object verification failed: {e}")
+
+    return stored_path, clean_display_name, file_size, storage_backend
 
 
 def verify_teacher_class_ownership(class_id: Optional[int], teacher_id: int, db: Session) -> Optional[int]:
@@ -445,7 +472,7 @@ async def create_assignment(
         display_name = None
         file_size = None
         if has_upload:
-            saved_file_path, display_name, file_size = validate_and_save_pdf(upload_file)
+            saved_file_path, display_name, file_size, _ = validate_and_save_pdf(upload_file)
 
         # Policy parsing
         late_policy_raw = form.get("late_policy") or form.get("allow_late")
@@ -549,6 +576,7 @@ async def create_assignment(
             file_path=saved_file_path,
             file_name=display_name,
             file_size=file_size,
+            storage_backend=settings.STORAGE_BACKEND,
             created_by_id=teacher.id,
         )
 
@@ -1212,7 +1240,7 @@ async def update_assignment(
         old_file_path = None
         if upload_file and hasattr(upload_file, "filename") and upload_file.filename:
             old_file_path = assignment.file_path
-            new_file_path, new_file_name, new_file_size = validate_and_save_pdf(upload_file)
+            new_file_path, new_file_name, new_file_size, _ = validate_and_save_pdf(upload_file)
 
             assignment.file_path = new_file_path
             assignment.file_name = new_file_name
@@ -1471,25 +1499,7 @@ def download_assignment_pdf(
                     detail="Access denied: You do not own this assignment.",
                 )
 
-    if not assignment.file_path or not assignment.file_name:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="No PDF document is attached to this assignment.",
-        )
-
-    file_path = Path(assignment.file_path)
-    if not file_path.exists():
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Attached PDF file was not found on server storage.",
-        )
-
-    return FileResponse(
-        path=str(file_path),
-        filename=assignment.file_name,
-        media_type="application/pdf",
-        content_disposition_type="inline",
-    )
+    return serve_assignment_pdf(assignment, content_disposition="inline")
 
 
 # ==========================================================================
@@ -1499,15 +1509,15 @@ def download_assignment_pdf(
 ALLOWED_SUBMISSION_EXTENSIONS = {".pdf", ".docx", ".doc", ".zip", ".txt"}
 
 
-def validate_and_save_submission_file(file: UploadFile) -> tuple[str, str, int]:
+def validate_and_save_submission_file(file: UploadFile) -> tuple[str, str, int, str]:
     """
     Validates that the submitted work file:
     1. Has a valid filename and supported non-executable extension (PDF, DOCX, DOC, TXT, ZIP).
     2. Is non-empty.
     3. Does not exceed settings.max_upload_size_bytes (10MB).
     4. Passes format checks (e.g. %PDF- for PDF files).
-    Saves to a safe, uniquely-named path in settings.SUBMISSIONS_UPLOAD_DIR.
-    Returns: (stored_file_path, sanitized_original_filename, file_size_in_bytes)
+    Saves to the configured storage backend (local or S3).
+    Returns: (stored_file_key, sanitized_original_filename, file_size_in_bytes, storage_backend)
     """
     if not file or not file.filename:
         raise HTTPException(
@@ -1549,25 +1559,48 @@ def validate_and_save_submission_file(file: UploadFile) -> tuple[str, str, int]:
             detail="Invalid file format: file must be a valid PDF document (missing %PDF- header).",
         )
 
-    settings.SUBMISSIONS_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    storage = get_storage_backend()
+    storage_backend = settings.STORAGE_BACKEND
 
+    # Generate a unique, safe filename
     safe_stored_name = f"{uuid.uuid4().hex}{file_ext}"
-    target_path = settings.SUBMISSIONS_UPLOAD_DIR / safe_stored_name
 
+    # Sanitize the original filename for presentation/download headers
     clean_display_name = re.sub(r"[^a-zA-Z0-9_.-]", "_", Path(file.filename).name)
     if not clean_display_name.lower().endswith(file_ext):
         clean_display_name += file_ext
 
+    # Determine storage key based on backend
+    if settings.STORAGE_BACKEND == "s3":
+        key = f"{settings.S3_SUBMISSIONS_PREFIX.rstrip('/')}/{safe_stored_name}"
+    else:
+        settings.SUBMISSIONS_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+        target_path = settings.SUBMISSIONS_UPLOAD_DIR / safe_stored_name
+        key = str(target_path)
+
+    # Write file to storage backend
     try:
-        with open(target_path, "wb") as f:
-            f.write(contents)
+        storage.write_staging(key, contents)
     except Exception as exc:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to store submission file on disk: {str(exc)}",
+            detail=f"Failed to store submission file: {str(exc)}",
         )
 
-    return str(target_path), clean_display_name, file_size
+    # Verify the write (HEAD check)
+    try:
+        head = storage.head(key)
+        if head.get("size", 0) != file_size:
+            raise RuntimeError(f"Staged object size mismatch: expected {file_size}, got {head.get('size')}")
+    except Exception as e:
+        # Clean up on verification failure
+        try:
+            storage.delete(key)
+        except Exception:
+            pass
+        raise RuntimeError(f"Staged object verification failed: {e}")
+
+    return key, clean_display_name, file_size, storage_backend
 
 
 def serialize_submission(sub: Submission, viewer_role: str = "teacher") -> SubmissionResponse:
@@ -1759,7 +1792,7 @@ async def submit_assignment_work(
             detail="A completed-work file is required for submission.",
         )
 
-    saved_file_path, clean_display_name, file_size = validate_and_save_submission_file(upload_file)
+    saved_file_path, clean_display_name, file_size, _ = validate_and_save_submission_file(upload_file)
     try:
         if existing:
             old_file_path = existing.file_path
@@ -2028,19 +2061,7 @@ def download_submission_file(
     else:
         verify_teacher_assignment_ownership(assignment, current_user.id)
 
-    file_path = Path(submission.file_path)
-    if not file_path.exists():
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Submitted file was not found on server storage.",
-        )
-
-    return FileResponse(
-        path=str(file_path),
-        filename=submission.file_name,
-        media_type="application/octet-stream",
-        content_disposition_type="attachment",
-    )
+    return serve_submission_file(submission, content_disposition="attachment")
 
 
 @router.get(
@@ -2119,26 +2140,24 @@ def preview_submission_file(
     else:
         verify_teacher_assignment_ownership(assignment, current_user.id)
 
-    file_path = Path(submission.file_path)
-    if not file_path.exists():
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Submitted file was not found on server storage.",
-        )
-
-    file_ext = file_path.suffix.lower()
+    file_ext = Path(submission.file_name).suffix.lower()
     if file_ext == ".pdf":
-        return FileResponse(
-            path=str(file_path),
-            filename=submission.file_name,
-            media_type="application/pdf",
-            content_disposition_type="inline",
-        )
+        return serve_submission_file(submission, content_disposition="inline")
     elif file_ext == ".docx":
+        # For DOCX, we need to stream the content for conversion
+        storage = get_storage_backend()
+        if not storage.exists(submission.file_path):
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Submitted file was not found in storage.",
+            )
+
+        # Read the entire file for conversion (DOCX files are small)
+        docx_bytes = storage.read(submission.file_path)
+
         try:
-            with open(file_path, "rb") as docx_file:
-                conversion_result = mammoth.convert_to_html(docx_file)
-                raw_html = conversion_result.value
+            conversion_result = mammoth.convert_to_html(io.BytesIO(docx_bytes))
+            raw_html = conversion_result.value
         except Exception as exc:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -2799,6 +2818,7 @@ def export_assignment_submissions_zip(
     temp_zip_path = temp_zip.name
     temp_zip.close()
 
+    storage = get_storage_backend()
     try:
         with zipfile.ZipFile(temp_zip_path, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
             seen_filenames = set()
@@ -2807,13 +2827,12 @@ def export_assignment_submissions_zip(
                 if not sub.file_path:
                     continue
 
-                file_path = Path(sub.file_path)
-                # Ensure file actually exists on server filesystem
-                if not file_path.is_file():
+                # Check if file exists in storage
+                if not storage.exists(sub.file_path):
                     continue
 
                 # CRITICAL SECURITY: Never include teacher's assignment attachment
-                if assignment.file_path and str(file_path.resolve()) == str(Path(assignment.file_path).resolve()):
+                if assignment.file_path and sub.file_path == assignment.file_path:
                     continue
 
                 # Safe student name prefix
@@ -2825,7 +2844,7 @@ def export_assignment_submissions_zip(
                 student_slug = re.sub(r"[^\w\-]", "_", raw_student_name).strip("_") or f"student_{sub.student_id}"
 
                 # Strip path traversal: use Path.name strictly
-                original_basename = Path(sub.file_name or file_path.name).name
+                original_basename = Path(sub.file_name or "submission").name
                 safe_basename = re.sub(r"[^\w\.\-\s]", "_", original_basename).strip() or "submission.bin"
 
                 base_arcname = f"{student_slug}_{sub.student_id}_{safe_basename}"
@@ -2842,7 +2861,10 @@ def export_assignment_submissions_zip(
                     counter += 1
 
                 seen_filenames.add(candidate.lower())
-                zf.write(file_path, arcname=candidate)
+
+                # Read file from storage and write to zip
+                file_bytes = storage.read(sub.file_path)
+                zf.writestr(candidate, file_bytes)
     except Exception:
         if os.path.exists(temp_zip_path):
             os.unlink(temp_zip_path)

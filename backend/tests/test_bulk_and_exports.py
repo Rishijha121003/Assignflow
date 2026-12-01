@@ -96,20 +96,22 @@ def export_test_env(db_engine):
         ])
         session.commit()
 
-        # Files on disk
-        test_dir = Path("uploads/test_exports")
+        # Files on disk - use the test environment's upload directories
+        # The test fixture redirects UPLOAD_DIR, SUBMISSIONS_UPLOAD_DIR, STAGING_UPLOAD_DIR, RESOURCES_UPLOAD_DIR
+        from app.core.config import settings
+        test_dir = settings.UPLOAD_DIR  # This is redirected by the test fixture
         test_dir.mkdir(parents=True, exist_ok=True)
 
-        teacher_attachment = test_dir / f"teacher_question_{uuid.uuid4().hex[:6]}.pdf"
+        teacher_attachment = settings.UPLOAD_DIR / f"teacher_question_{uuid.uuid4().hex[:6]}.pdf"
         teacher_attachment.write_bytes(b"%PDF-1.4 TEACHER QUESTION FILE CONTENT DO NOT EXPORT")
 
-        s1_file = test_dir / f"sub1_{uuid.uuid4().hex[:6]}.pdf"
+        s1_file = settings.SUBMISSIONS_UPLOAD_DIR / f"sub1_{uuid.uuid4().hex[:6]}.pdf"
         s1_file.write_bytes(b"%PDF-1.4 SCOTT SUBMISSION CONTENT")
 
-        s2_file = test_dir / f"sub2_{uuid.uuid4().hex[:6]}.pdf"
+        s2_file = settings.SUBMISSIONS_UPLOAD_DIR / f"sub2_{uuid.uuid4().hex[:6]}.pdf"
         s2_file.write_bytes(b"%PDF-1.4 JEAN SUBMISSION CONTENT")
 
-        s3_file = test_dir / f"sub3_{uuid.uuid4().hex[:6]}.pdf"
+        s3_file = settings.SUBMISSIONS_UPLOAD_DIR / f"sub3_{uuid.uuid4().hex[:6]}.pdf"
         s3_file.write_bytes(b"%PDF-1.4 HANK SUBMISSION CONTENT")
 
         due = datetime.now(timezone.utc) + timedelta(days=5)
@@ -339,11 +341,16 @@ def test_zip_export_never_includes_teacher_assignment_attachment(client, export_
 def test_zip_export_duplicate_filenames_disambiguation(client, db_engine, export_test_env):
     """Verify that multiple submissions with the same original filename are disambiguated."""
     t1 = export_test_env["t1"]
-    test_dir = Path("uploads/test_exports")
+    # Use the test environment's upload directories (redirected by test fixture)
+    from app.core.config import settings
+    test_dir = settings.UPLOAD_DIR  # This is redirected by the test fixture
 
-    dup_file1 = test_dir / f"dup1_{uuid.uuid4().hex[:6]}.pdf"
+    # Create the duplicate files with known paths
+    dup_filename1 = f"dup1_{uuid.uuid4().hex[:6]}.pdf"
+    dup_filename2 = f"dup2_{uuid.uuid4().hex[:6]}.pdf"
+    dup_file1 = settings.UPLOAD_DIR / dup_filename1
+    dup_file2 = settings.UPLOAD_DIR / dup_filename2
     dup_file1.write_bytes(b"%PDF-1.4 DUP CONTENT 1")
-    dup_file2 = test_dir / f"dup2_{uuid.uuid4().hex[:6]}.pdf"
     dup_file2.write_bytes(b"%PDF-1.4 DUP CONTENT 2")
 
     with Session(db_engine) as session:
@@ -381,12 +388,12 @@ def test_zip_export_duplicate_filenames_disambiguation(client, db_engine, export
         session.commit()
         session.refresh(dup_assignment)
 
-        # Both students submit files named "project.pdf"
+        # Both students submit files named "project.pdf" - use the exact same file paths that were written to disk
         sub_dup1 = Submission(
             assignment_id=dup_assignment.id,
             student_id=s_dup1.id,
             file_name="project.pdf",
-            file_path=str(dup_file1),
+            file_path=str(settings.UPLOAD_DIR / dup_filename1),
             file_size=len(dup_file1.read_bytes()),
             status="submitted",
         )
@@ -394,7 +401,7 @@ def test_zip_export_duplicate_filenames_disambiguation(client, db_engine, export
             assignment_id=dup_assignment.id,
             student_id=s_dup2.id,
             file_name="project.pdf",
-            file_path=str(dup_file2),
+            file_path=str(settings.UPLOAD_DIR / dup_filename2),
             file_size=len(dup_file2.read_bytes()),
             status="submitted",
         )

@@ -9,6 +9,13 @@ import { JoinClassDialog } from "../components/JoinClassDialog";
 import { useClassesList } from "../hooks/useClasses";
 import type { ClassResponse } from "../types/class";
 
+const CLASS_ICON_TONES = [
+  "bg-[#EDE9FE] text-[#5B47C5]",
+  "bg-[#DDF5E8] text-[#178752]",
+  "bg-[#DFECFE] text-[#2F6FED]",
+  "bg-[#FDE8D7] text-[#C26A27]",
+] as const;
+
 export function StudentClassesPage() {
   const classesQuery = useClassesList(true);
   const [searchTerm, setSearchTerm] = useState("");
@@ -29,33 +36,40 @@ export function StudentClassesPage() {
   }, [classes, searchTerm]);
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-        <div>
-          <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
+    <div className="space-y-4 sm:space-y-6">
+      <div className="flex items-center justify-between gap-3 sm:items-end">
+        <div className="min-w-0">
+          <h1 className="text-xl sm:text-3xl font-extrabold text-[#111B3A] sm:text-slate-900 tracking-tight">
             My Classes
           </h1>
-          <p className="text-sm text-slate-500 mt-1">
-            View your enrolled classes, instructors, subjects, and class assignments.
+          <p className="text-xs sm:text-sm text-slate-500 mt-0.5 sm:mt-1 truncate sm:whitespace-normal">
+            <span className="sm:hidden">Enrolled courses, instructors &amp; tasks</span>
+            <span className="hidden sm:inline">
+              View your enrolled classes, instructors, subjects, and class assignments.
+            </span>
           </p>
-          <div className="h-[3px] w-9 rounded-full bg-[#3478F6] mt-2.5" />
+          <div className="hidden sm:block h-[3px] w-9 rounded-full bg-[#3478F6] mt-2.5" />
         </div>
-        <Button variant="primary" onClick={() => setJoinOpen(true)}>
+        <Button
+          variant="primary"
+          onClick={() => setJoinOpen(true)}
+          className="shrink-0 rounded-full bg-[#2E1A6B] border-[#2E1A6B] hover:bg-[#231354] sm:rounded-[10px] sm:bg-[#3478F6] sm:border-[#3478F6] sm:hover:bg-[#2563EB]"
+        >
           <Plus className="h-4 w-4" />
           Join Class
         </Button>
       </div>
 
-      <Card className="p-4">
-        <div className="relative max-w-md">
-          <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+      <Card className="p-0 sm:p-4 border-0 sm:border bg-transparent sm:bg-white/94 shadow-none sm:shadow-xs">
+        <div className="relative sm:max-w-md">
+          <Search className="h-4 w-4 text-slate-400 absolute left-3.5 sm:left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="text"
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
             placeholder="Search enrolled classes or instructors..."
             aria-label="Search enrolled classes"
-            className="h-10 w-full rounded-[10px] border border-slate-200 bg-white pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 outline-none focus:border-[#3478F6]"
+            className="h-11 sm:h-10 w-full rounded-2xl sm:rounded-[10px] border border-[#ECEAF6] sm:border-slate-200 bg-white pl-10 sm:pl-9 pr-3 text-base sm:text-sm text-slate-900 placeholder:text-slate-400 shadow-[0_4px_16px_-6px_rgba(17,27,58,0.06)] sm:shadow-none outline-none focus:border-[#5B47C5] sm:focus:border-[#3478F6]"
           />
         </div>
       </Card>
@@ -96,52 +110,72 @@ export function StudentClassesPage() {
           </CardContent>
         </Card>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-          {filtered.map((cls) => (
-            <Card key={cls.id} className="p-5 flex flex-col justify-between gap-4">
-              <div className="space-y-2.5">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <h2 className="text-base font-bold text-slate-900 truncate">{cls.name}</h2>
-                    <div className="flex flex-wrap items-center gap-1.5 mt-1">
-                      {cls.teacher_name ? (
-                        <Badge tone="emerald">
-                          <UserCheck className="h-3 w-3 mr-1" />
-                          {cls.teacher_name}
-                        </Badge>
-                      ) : null}
-                      {cls.semester_name ? <Badge tone="blue">{cls.semester_name}</Badge> : null}
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 sm:gap-4">
+          {filtered.map((cls, idx) => {
+            const iconTone = CLASS_ICON_TONES[idx % CLASS_ICON_TONES.length];
+            return (
+              <Card
+                key={cls.id}
+                className="flex flex-col justify-between gap-3.5 sm:gap-4 rounded-2xl border-[#ECEAF6] sm:border-[#E5ECFA]"
+              >
+                <div className="space-y-2.5">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-start gap-3 min-w-0">
+                      <span
+                        className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl sm:hidden ${iconTone}`}
+                      >
+                        <BookOpen className="h-5 w-5" />
+                      </span>
+                      <div className="min-w-0">
+                        <h2 className="text-base font-bold text-[#111B3A] sm:text-slate-900 break-words [overflow-wrap:anywhere]">
+                          {cls.name}
+                        </h2>
+                        <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                          {cls.teacher_name ? (
+                            <Badge tone="emerald" className="capitalize">
+                              <UserCheck className="h-3 w-3 mr-1" />
+                              {cls.teacher_name}
+                            </Badge>
+                          ) : null}
+                          {cls.semester_name ? (
+                            <Badge tone="blue" className="capitalize">
+                              {cls.semester_name}
+                            </Badge>
+                          ) : null}
+                        </div>
+                      </div>
                     </div>
+                    <BookOpen className="hidden sm:block h-4 w-4 text-emerald-700 shrink-0 mt-1" />
                   </div>
-                  <BookOpen className="h-4 w-4 text-emerald-700 shrink-0 mt-1" />
+
+                  <p className="text-xs text-slate-600 line-clamp-2">
+                    {cls.description || "Enrolled course"}
+                  </p>
+
+                  <div className="flex items-center gap-3 text-xs text-slate-600 pt-0.5">
+                    <span className="inline-flex items-center gap-1.5">
+                      <FileText className="h-3.5 w-3.5 text-slate-400" />
+                      {cls.assignment_count}{" "}
+                      {cls.assignment_count === 1 ? "assignment" : "assignments"}
+                    </span>
+                  </div>
                 </div>
 
-                <p className="text-xs text-slate-600 line-clamp-2">
-                  {cls.description || "Enrolled course"}
-                </p>
-
-                <div className="flex items-center gap-3 text-xs text-slate-600 pt-1">
-                  <span className="inline-flex items-center gap-1">
-                    <FileText className="h-3.5 w-3.5 text-slate-400" />
-                    {cls.assignment_count} assignments
-                  </span>
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-200/70">
+                  <Button variant="secondary" size="sm" onClick={() => setInspectTarget(cls)}>
+                    <Eye className="h-3.5 w-3.5" />
+                    Class Details
+                  </Button>
+                  <Link
+                    to="/assignments"
+                    className="inline-flex min-h-11 sm:min-h-0 items-center text-xs font-semibold text-[#5B47C5] sm:text-emerald-700 hover:underline"
+                  >
+                    Assignments &rarr;
+                  </Link>
                 </div>
-              </div>
-
-              <div className="flex items-center justify-between gap-2 pt-3 border-t border-slate-200/70">
-                <Button variant="secondary" size="sm" onClick={() => setInspectTarget(cls)}>
-                  <Eye className="h-3.5 w-3.5" />
-                  Class Details
-                </Button>
-                <Link
-                  to="/assignments"
-                  className="text-xs font-semibold text-emerald-700 hover:underline"
-                >
-                  Assignments &rarr;
-                </Link>
-              </div>
-            </Card>
-          ))}
+              </Card>
+            );
+          })}
         </div>
       )}
 

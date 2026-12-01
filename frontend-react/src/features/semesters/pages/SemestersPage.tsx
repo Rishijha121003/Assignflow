@@ -116,7 +116,7 @@ export function SemestersPage() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
@@ -177,7 +177,7 @@ export function SemestersPage() {
               key={tab}
               type="button"
               onClick={() => setStatusTab(tab)}
-              className={`px-3.5 py-1.5 rounded-full text-xs font-semibold capitalize transition-colors cursor-pointer ${
+              className={`inline-flex min-h-11 sm:min-h-0 items-center px-3.5 py-2 sm:py-1.5 rounded-full text-xs font-semibold capitalize transition-colors cursor-pointer ${
                 statusTab === tab
                   ? "bg-[#3478F6] text-white"
                   : "bg-slate-100 text-slate-600 hover:bg-slate-200/80"
@@ -196,7 +196,7 @@ export function SemestersPage() {
             onChange={(e) => setSearchTerm(e.target.value)}
             placeholder="Search by semester name, year, or program..."
             aria-label="Search semesters"
-            className="h-10 w-full rounded-[10px] border border-slate-200 bg-white pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 outline-none focus:border-[#3478F6]"
+            className="h-11 sm:h-10 w-full rounded-[10px] border border-slate-200 bg-white pl-9 pr-3 text-base sm:text-sm text-slate-900 placeholder:text-slate-400 outline-none focus:border-[#3478F6]"
           />
         </div>
       </Card>
@@ -258,12 +258,14 @@ export function SemestersPage() {
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {filtered.map((sem) => (
-            <Card key={sem.id} className="p-5 flex flex-col justify-between gap-4">
+            <Card key={sem.id} className="flex flex-col justify-between gap-4">
               <div className="space-y-3">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <h2 className="text-base font-bold text-slate-900 truncate">{sem.name}</h2>
-                    <p className="text-xs text-slate-500 mt-0.5">
+                    <h2 className="text-base font-bold text-slate-900 break-words [overflow-wrap:anywhere]">
+                      {sem.name}
+                    </h2>
+                    <p className="text-xs text-slate-500 mt-0.5 break-words [overflow-wrap:anywhere]">
                       {sem.academic_year} &middot; {sem.program || "B.Tech CSE"}
                     </p>
                   </div>
@@ -279,16 +281,16 @@ export function SemestersPage() {
                   {sem.start_date} &rarr; {sem.end_date}
                 </div>
 
-                <div className="grid grid-cols-3 gap-2 rounded-xl border border-slate-200/75 bg-white/75 p-2.5 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200/75 bg-white/75 p-2.5 text-xs">
                   <div className="flex items-center gap-1.5">
-                    <BookOpen className="h-3.5 w-3.5 text-slate-400" />
+                    <BookOpen className="h-3.5 w-3.5 text-slate-400 shrink-0" />
                     <span>{sem.subject_count} classes</span>
                   </div>
                   <div className="flex items-center gap-1.5">
-                    <Users className="h-3.5 w-3.5 text-slate-400" />
+                    <Users className="h-3.5 w-3.5 text-slate-400 shrink-0" />
                     <span>{sem.student_count} students</span>
                   </div>
-                  <div className="font-semibold text-emerald-800 text-right">
+                  <div className="font-semibold text-emerald-800">
                     {Math.round(sem.completion_rate)}% done
                   </div>
                 </div>
@@ -341,7 +343,7 @@ export function SemestersPage() {
 
                 <Link
                   to="/reports"
-                  className="text-xs font-semibold text-emerald-700 hover:underline"
+                  className="inline-flex min-h-11 sm:min-h-0 items-center text-xs font-semibold text-emerald-700 hover:underline"
                 >
                   Report &rarr;
                 </Link>
@@ -366,7 +368,7 @@ export function SemestersPage() {
         title="Finalize Semester Results"
         description={`Finalizing "${finalizeTarget?.name ?? ""}" is permanent and irreversible. All submitted assignments must already be graded and released before results can be finalized.`}
       >
-        <div className="flex justify-end gap-2.5 pt-2">
+        <div className="flex flex-wrap justify-end gap-2.5 pt-2">
           <Button
             variant="secondary"
             disabled={finalizeMutation.isPending}
@@ -393,7 +395,7 @@ export function SemestersPage() {
         title="Archive Semester"
         description={`Archiving "${archiveTarget?.name ?? ""}" marks the semester as archived while safely retaining all grades, submissions, and historical records.`}
       >
-        <div className="flex justify-end gap-2.5 pt-2">
+        <div className="flex flex-wrap justify-end gap-2.5 pt-2">
           <Button
             variant="secondary"
             disabled={archiveMutation.isPending}
@@ -417,7 +419,7 @@ export function SemestersPage() {
         title="Delete Semester"
         description={`Are you sure you want to delete "${deleteTarget?.name ?? ""}"? Semesters with existing submissions cannot be deleted and should be archived instead.`}
       >
-        <div className="flex justify-end gap-2.5 pt-2">
+        <div className="flex flex-wrap justify-end gap-2.5 pt-2">
           <Button variant="secondary" onClick={() => setDeleteTarget(null)}>
             Cancel
           </Button>

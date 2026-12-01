@@ -50,7 +50,7 @@ export function SubmissionInspectDialog({
           ? `${item.student_name} (${item.student_email}) · ${item.class_name}`
           : `${item.class_name} · Submitted ${new Date(item.submitted_at).toLocaleString()}`
       }
-      className="max-w-3xl max-h-[90vh] overflow-y-auto"
+      className="max-w-3xl"
     >
       {detailQuery.isLoading ? (
         <LoadingState message="Loading submission details..." />
@@ -77,7 +77,7 @@ export function SubmissionInspectDialog({
         <div className="space-y-4">
           <div className="rounded-xl border border-slate-200/80 bg-white/85 p-4 space-y-3">
             <div className="flex flex-wrap items-start justify-between gap-3">
-              <div>
+              <div className="min-w-0">
                 <div className="flex items-center gap-2 flex-wrap">
                   <Badge tone={sub.status === "released" ? "emerald" : "amber"}>
                     {sub.status === "released" ? "Released" : "Pending Review"}
@@ -87,16 +87,16 @@ export function SubmissionInspectDialog({
                     <Badge tone="emerald">Verified</Badge>
                   ) : null}
                 </div>
-                <p className="text-xs text-slate-500 mt-1.5">
+                <p className="text-xs text-slate-500 mt-1.5 break-all">
                   {sub.file_name} ({Math.max(1, Math.round(sub.file_size / 1024))} KB) &middot;
                   Attempt #{sub.attempt_number}
                 </p>
                 {sub.notes ? (
-                  <p className="text-xs text-slate-600 mt-1 italic">&ldquo;{sub.notes}&rdquo;</p>
+                  <p className="text-xs text-slate-600 mt-1 italic break-words [overflow-wrap:anywhere]">&ldquo;{sub.notes}&rdquo;</p>
                 ) : null}
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 {sub.preview_url && isPreviewable(sub.file_name) ? (
                   <Button
                     type="button"
@@ -158,6 +158,8 @@ export function SubmissionInspectDialog({
             open={previewOpen}
             title={sub.file_name}
             previewUrl={sub.preview_url}
+            downloadUrl={sub.download_url}
+            fileName={sub.file_name}
             onClose={() => setPreviewOpen(false)}
           />
         </div>

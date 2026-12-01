@@ -10,6 +10,7 @@ from sqlalchemy import (
     UniqueConstraint,
     CheckConstraint,
     Index,
+    Enum,
     func,
 )
 from sqlalchemy.orm import relationship
@@ -41,6 +42,7 @@ class SubmissionVersion(Base):
     file_sha256 = Column(String(64), nullable=True)  # Nullable for legacy unhashed files
     notes = Column(Text, nullable=True)
     submitted_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    storage_backend = Column(Enum("local", "s3", name="storage_backend_enum"), nullable=False, default="local")
 
     # Immutable original submission lateness facts
     original_is_late = Column(Boolean, nullable=False, default=False)
@@ -269,6 +271,7 @@ class UploadStagingLease(Base):
     __tablename__ = "upload_staging_leases"
     __table_args__ = (
         CheckConstraint("status IN ('STAGED', 'FINALIZING', 'COMMITTED', 'ABORTED')", name="chk_staging_status"),
+        CheckConstraint("storage_backend IN ('local', 's3')", name="chk_staging_backend"),
         {"schema": "assignflow"},
     )
 
@@ -288,6 +291,7 @@ class UploadStagingLease(Base):
     file_sha256 = Column(String(64), nullable=False)
     file_size = Column(Integer, nullable=False)
     status = Column(String(30), nullable=False, default="STAGED")  # STAGED, FINALIZING, COMMITTED, ABORTED
+    storage_backend = Column(Enum("local", "s3", name="storage_backend_enum"), nullable=False, default="local")
     lease_expires_at = Column(DateTime(timezone=True), nullable=False)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     updated_at = Column(
@@ -298,4 +302,14 @@ class UploadStagingLease(Base):
     )
 
     def __repr__(self) -> str:
-        return f"<UploadStagingLease(token='{self.staging_token}', status='{self.status}')>"
+        return f"<UploadStagingLease(token='{self.staging_token}', status='{self.status}', backend='{self.storage_backend}')>"
+
+    @property
+    def is_s3(self) -> bool:
+        """Check if this lease uses S3 storage."""
+        return self.storage_backend == "s3"
+
+    @property
+    def is_local(self) -> bool:
+        """Check if this lease uses local storage."""
+        return self.storage_backend == "local"

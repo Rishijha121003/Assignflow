@@ -72,11 +72,38 @@ export function TeacherDashboard({ data }: { data: TeacherDashboardResponse }) {
       : 0;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-6">
       <DashboardHeader
         firstName={firstName}
         subtitle="Here's what's happening with your classes today."
+        actions={
+          <Link
+            to="/analytics"
+            className="md:hidden inline-flex min-h-11 items-center rounded-full border border-[#E6E3F5] bg-white px-3.5 text-xs font-semibold text-[#2E1A6B] shadow-2xs"
+          >
+            Overview
+          </Link>
+        }
       />
+
+      <Link
+        to="/calendar"
+        className="md:hidden block rounded-2xl bg-gradient-to-br from-[#5B47C5] via-[#4832A8] to-[#2E1A6B] p-4 text-white shadow-[0_14px_30px_-10px_rgba(46,26,107,0.45)]"
+      >
+        <div className="flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-base font-bold tracking-tight">My Class Calendar</p>
+            <p className="text-xs text-indigo-100/90 mt-0.5">
+              {data.upcoming_deadlines.length > 0
+                ? `${data.upcoming_deadlines.length} Assignments Due`
+                : "View schedule & deadlines"}
+            </p>
+          </div>
+          <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-white/15 text-white">
+            <CalendarClock className="h-6 w-6" />
+          </span>
+        </div>
+      </Link>
 
       <section
         aria-label="Teacher KPI Summary"
@@ -174,7 +201,7 @@ export function TeacherDashboard({ data }: { data: TeacherDashboardResponse }) {
             </div>
             <Link
               to="/assignments"
-              className="text-xs font-semibold text-[#3478F6] hover:text-[#2563EB]"
+              className="inline-flex min-h-11 sm:min-h-0 items-center text-xs font-semibold text-[#3478F6] hover:text-[#2563EB]"
             >
               View All &rarr;
             </Link>
@@ -191,7 +218,7 @@ export function TeacherDashboard({ data }: { data: TeacherDashboardResponse }) {
                 </p>
                 <Link
                   to="/assignments"
-                  className="mt-3 inline-flex items-center gap-1 rounded-full bg-[#3478F6] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#2563EB] transition-colors"
+                  className="mt-3 inline-flex min-h-11 sm:min-h-0 items-center gap-1 rounded-full bg-[#3478F6] px-4 sm:px-3.5 py-2.5 sm:py-1.5 text-xs font-semibold text-white hover:bg-[#2563EB] transition-colors"
                 >
                   Create Assignment &rarr;
                 </Link>
@@ -254,7 +281,7 @@ export function TeacherDashboard({ data }: { data: TeacherDashboardResponse }) {
             </div>
             <Link
               to="/classes"
-              className="text-xs font-semibold text-[#3478F6] hover:text-[#2563EB]"
+              className="inline-flex min-h-11 sm:min-h-0 items-center text-xs font-semibold text-[#3478F6] hover:text-[#2563EB]"
             >
               View All &rarr;
             </Link>
@@ -271,7 +298,7 @@ export function TeacherDashboard({ data }: { data: TeacherDashboardResponse }) {
                 </p>
                 <Link
                   to="/classes"
-                  className="mt-3 inline-flex items-center gap-1 rounded-full bg-[#3478F6] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#2563EB] transition-colors"
+                  className="mt-3 inline-flex min-h-11 sm:min-h-0 items-center gap-1 rounded-full bg-[#3478F6] px-4 sm:px-3.5 py-2.5 sm:py-1.5 text-xs font-semibold text-white hover:bg-[#2563EB] transition-colors"
                 >
                   Create Class &rarr;
                 </Link>
@@ -329,7 +356,7 @@ export function TeacherDashboard({ data }: { data: TeacherDashboardResponse }) {
             </div>
             <Link
               to="/submissions"
-              className="text-xs font-semibold text-[#3478F6] hover:text-[#2563EB]"
+              className="inline-flex min-h-11 sm:min-h-0 items-center text-xs font-semibold text-[#3478F6] hover:text-[#2563EB]"
             >
               View All &rarr;
             </Link>

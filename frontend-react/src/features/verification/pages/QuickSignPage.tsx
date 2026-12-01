@@ -252,7 +252,7 @@ export function QuickSignPage() {
               setAssignmentFilter("all");
               setSelectedIds([]);
             }}
-            className="h-10 rounded-[10px] border border-slate-200 bg-white px-3 text-sm text-slate-700 outline-none focus:border-[#3478F6]"
+            className="h-11 sm:h-10 rounded-[10px] border border-slate-200 bg-white px-3 text-base sm:text-sm text-slate-700 outline-none focus:border-[#3478F6]"
           >
             {classes.length === 0 ? (
               <option value="">No classes</option>
@@ -269,7 +269,7 @@ export function QuickSignPage() {
             aria-label="Filter by Assignment"
             value={assignmentFilter}
             onChange={(e) => setAssignmentFilter(e.target.value)}
-            className="h-10 rounded-[10px] border border-slate-200 bg-white px-3 text-sm text-slate-700 outline-none focus:border-[#3478F6]"
+            className="h-11 sm:h-10 rounded-[10px] border border-slate-200 bg-white px-3 text-base sm:text-sm text-slate-700 outline-none focus:border-[#3478F6]"
           >
             <option value="all">All Assignments</option>
             {classAssignments.map((a) => (
@@ -283,7 +283,7 @@ export function QuickSignPage() {
             aria-label="Filter Verification Status"
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
-            className="h-10 rounded-[10px] border border-slate-200 bg-white px-3 text-sm text-slate-700 outline-none focus:border-[#3478F6]"
+            className="h-11 sm:h-10 rounded-[10px] border border-slate-200 bg-white px-3 text-base sm:text-sm text-slate-700 outline-none focus:border-[#3478F6]"
           >
             <option value="all">All Verification</option>
             <option value="PENDING">Pending Sign-off</option>
@@ -295,7 +295,7 @@ export function QuickSignPage() {
             aria-label="Verification Type"
             value={verificationType}
             onChange={(e) => setVerificationType(e.target.value as VerificationType)}
-            className="h-10 rounded-[10px] border border-slate-200 bg-white px-3 text-sm text-slate-700 outline-none focus:border-[#3478F6]"
+            className="h-11 sm:h-10 rounded-[10px] border border-slate-200 bg-white px-3 text-base sm:text-sm text-slate-700 outline-none focus:border-[#3478F6]"
           >
             <option value="lab_notebook">Lab Notebook</option>
             <option value="physical_file">Physical File</option>
@@ -311,7 +311,7 @@ export function QuickSignPage() {
               onChange={(e) => setSearchTerm(e.target.value)}
               placeholder="Search student..."
               aria-label="Search student"
-              className="h-10 w-full rounded-[10px] border border-slate-200 bg-white pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 outline-none focus:border-[#3478F6]"
+              className="h-11 sm:h-10 w-full rounded-[10px] border border-slate-200 bg-white pl-9 pr-3 text-base sm:text-sm text-slate-900 placeholder:text-slate-400 outline-none focus:border-[#3478F6]"
             />
           </div>
         </div>
@@ -457,6 +457,25 @@ export function QuickSignPage() {
               </div>
 
               <div className="md:hidden space-y-3">
+                <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-200/80 bg-slate-50/90 px-3 py-1.5">
+                  <label className="inline-flex min-h-11 items-center gap-2.5 text-xs font-semibold text-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      aria-label="Select all verifiable submissions (mobile)"
+                      checked={
+                        selectableIds.length > 0 && selectedIds.length === selectableIds.length
+                      }
+                      onChange={toggleSelectAll}
+                      disabled={selectableIds.length === 0}
+                      className="h-4 w-4 rounded border-slate-300 accent-[#3478F6]"
+                    />
+                    Select All ({selectableIds.length} verifiable)
+                  </label>
+                  <span className="text-xs font-medium text-slate-500">
+                    {selectedIds.length} selected
+                  </span>
+                </div>
+
                 {filteredRows.map((row) => {
                   const isVerified = row.verification_status === "VERIFIED";
                   return (
@@ -465,20 +484,48 @@ export function QuickSignPage() {
                       className="rounded-xl border border-slate-200/80 bg-white/80 p-4 space-y-2.5"
                     >
                       <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <p className="font-bold text-slate-900">{row.student_name}</p>
-                          <p className="text-xs text-slate-500">
-                            {row.assignment_title} &middot; Attempt #{row.attempt_number}
-                          </p>
+                        <div className="flex items-start gap-2 min-w-0">
+                          <label className="inline-flex h-11 w-11 -ml-2 -mt-2 shrink-0 items-center justify-center cursor-pointer">
+                            <input
+                              type="checkbox"
+                              aria-label={`Select ${row.student_name} (mobile)`}
+                              checked={selectedIds.includes(row.submission_id)}
+                              onChange={() => toggleSelect(row.submission_id)}
+                              disabled={isVerified}
+                              className="h-4 w-4 rounded border-slate-300 accent-[#3478F6] disabled:opacity-40"
+                            />
+                          </label>
+                          <div className="min-w-0">
+                            <p className="font-bold text-slate-900 break-words [overflow-wrap:anywhere]">
+                              {row.student_name}
+                            </p>
+                            <p className="text-xs text-slate-500 break-words [overflow-wrap:anywhere]">
+                              {row.student_email}
+                            </p>
+                            <p className="text-xs text-slate-600 mt-0.5 break-words [overflow-wrap:anywhere]">
+                              {row.assignment_title} &middot; Attempt #{row.attempt_number}
+                            </p>
+                          </div>
                         </div>
-                        <Badge tone={getVerifBadgeTone(row.verification_status)}>
-                          {row.verification_status}
-                        </Badge>
+                        <div className="flex flex-col items-end gap-1 shrink-0">
+                          <Badge tone={getVerifBadgeTone(row.verification_status)}>
+                            {row.verification_status}
+                          </Badge>
+                          {row.is_late ? <Badge tone="red">Late</Badge> : null}
+                        </div>
                       </div>
-                      <div className="flex items-center justify-between text-xs text-slate-600">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
                         <span>{new Date(row.submitted_at).toLocaleDateString()}</span>
-                        <span>{row.grading_status}</span>
+                        <span>
+                          {row.grading_status}
+                          {row.effective_score !== null ? ` · Score: ${row.effective_score}` : ""}
+                        </span>
                       </div>
+                      {row.last_verifier_name ? (
+                        <p className="text-[11px] text-slate-500">
+                          Verifier: {row.last_verifier_name}
+                        </p>
+                      ) : null}
                       <div className="flex flex-wrap gap-2 pt-1">
                         {!isVerified ? (
                           <Button
@@ -487,6 +534,7 @@ export function QuickSignPage() {
                             disabled={verifyMutation.isPending}
                             onClick={() => void handleSingleVerify(row)}
                           >
+                            <CheckCircle2 className="h-3.5 w-3.5" />
                             Verify
                           </Button>
                         ) : (
@@ -495,6 +543,7 @@ export function QuickSignPage() {
                             size="sm"
                             onClick={() => setRevokeTarget(row)}
                           >
+                            <RotateCcw className="h-3.5 w-3.5" />
                             Revoke
                           </Button>
                         )}
@@ -503,6 +552,7 @@ export function QuickSignPage() {
                           size="sm"
                           onClick={() => setHistoryTarget(row)}
                         >
+                          <History className="h-3.5 w-3.5" />
                           Audit Log
                         </Button>
                       </div>

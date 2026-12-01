@@ -155,7 +155,7 @@ export function AssignmentFormDialog({
           ? "Update assignment instructions, schedule, or attachment."
           : "Publish a new assignment or save it as a draft for your class."
       }
-      className="max-w-2xl max-h-[90vh] overflow-y-auto"
+      className="max-w-2xl"
     >
       <form onSubmit={(e) => void handleSubmit(onSubmit)(e)} className="space-y-4" noValidate>
         {serverError ? (
@@ -186,7 +186,7 @@ export function AssignmentFormDialog({
             </label>
             <select
               id="af-class-id"
-              className="h-10 rounded-[10px] border border-slate-200 bg-white px-3 text-sm text-slate-900 outline-none focus:border-[#3478F6]"
+              className="h-11 sm:h-10 rounded-[10px] border border-slate-200 bg-white px-3 text-base sm:text-sm text-slate-900 outline-none focus:border-[#3478F6]"
               {...register("class_id")}
             >
               <option value="">Standalone (No Class)</option>
@@ -204,7 +204,7 @@ export function AssignmentFormDialog({
             </label>
             <select
               id="af-type"
-              className="h-10 rounded-[10px] border border-slate-200 bg-white px-3 text-sm text-slate-900 outline-none focus:border-[#3478F6]"
+              className="h-11 sm:h-10 rounded-[10px] border border-slate-200 bg-white px-3 text-base sm:text-sm text-slate-900 outline-none focus:border-[#3478F6]"
               {...register("assignment_type")}
             >
               <option value="Assignment">Assignment</option>
@@ -221,7 +221,7 @@ export function AssignmentFormDialog({
             </label>
             <select
               id="af-status"
-              className="h-10 rounded-[10px] border border-slate-200 bg-white px-3 text-sm text-slate-900 outline-none focus:border-[#3478F6]"
+              className="h-11 sm:h-10 rounded-[10px] border border-slate-200 bg-white px-3 text-base sm:text-sm text-slate-900 outline-none focus:border-[#3478F6]"
               {...register("status")}
             >
               <option value="active">Active (Published)</option>
@@ -262,7 +262,7 @@ export function AssignmentFormDialog({
             id="af-desc"
             rows={3}
             placeholder="Provide submission guidelines, rubric notes, or problem statement..."
-            className="w-full rounded-[10px] border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 outline-none focus:border-[#3478F6] focus:ring-3 focus:ring-[#3478F6]/20"
+            className="w-full rounded-[10px] border border-slate-200 bg-white px-3.5 py-2.5 text-base sm:text-sm text-slate-900 placeholder:text-slate-400 outline-none focus:border-[#3478F6] focus:ring-3 focus:ring-[#3478F6]/20"
             {...register("description")}
           />
         </div>
@@ -290,7 +290,7 @@ export function AssignmentFormDialog({
             </label>
             <select
               id="af-resub"
-              className="h-10 rounded-[10px] border border-slate-200 bg-white px-3 text-sm text-slate-900 outline-none focus:border-[#3478F6]"
+              className="h-11 sm:h-10 rounded-[10px] border border-slate-200 bg-white px-3 text-base sm:text-sm text-slate-900 outline-none focus:border-[#3478F6]"
               {...register("resubmission_policy")}
             >
               <option value="approval_only">Teacher Approval Only</option>
@@ -300,7 +300,7 @@ export function AssignmentFormDialog({
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200/80 bg-slate-50/70 px-3.5 py-2.5">
-          <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
+          <label className="inline-flex min-h-11 sm:min-h-0 items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
             <input
               type="checkbox"
               className="h-4 w-4 rounded border-slate-300 text-emerald-700 focus:ring-emerald-500"
@@ -309,8 +309,8 @@ export function AssignmentFormDialog({
             Allow late submissions
           </label>
 
-          <div className="flex flex-col sm:items-end gap-1">
-            <label className="text-xs font-semibold text-slate-700">
+          <div className="flex min-w-0 max-w-full flex-col sm:items-end gap-1">
+            <label className="text-xs font-semibold text-slate-700 break-all">
               Question PDF {editingAssignment?.file_name ? `(Current: ${editingAssignment.file_name})` : "(Optional)"}
             </label>
             <input
@@ -321,13 +321,13 @@ export function AssignmentFormDialog({
                 setSelectedFile(file);
                 setFileError(validateQuestionPdfFile(file));
               }}
-              className="text-xs text-slate-600 file:mr-2.5 file:rounded-lg file:border file:border-slate-200 file:bg-white file:px-2.5 file:py-1 file:text-xs file:font-semibold file:text-slate-700 hover:file:bg-slate-50"
+              className="w-full max-w-full text-xs text-slate-600 file:mr-2.5 file:min-h-10 sm:file:min-h-0 file:rounded-lg file:border file:border-slate-200 file:bg-white file:px-2.5 file:py-1 file:text-xs file:font-semibold file:text-slate-700 hover:file:bg-slate-50"
             />
             {fileError ? <span className="text-xs font-medium text-red-600">{fileError}</span> : null}
           </div>
         </div>
 
-        <div className="flex justify-end gap-2.5 pt-2">
+        <div className="flex flex-wrap justify-end gap-2.5 pt-2">
           <Button type="button" variant="secondary" onClick={onClose} disabled={isPending}>
             Cancel
           </Button>

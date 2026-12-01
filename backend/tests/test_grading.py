@@ -10,6 +10,7 @@ from app.models.classroom import Class, ClassEnrollment
 from app.models.submission import Submission
 from app.models.user import User
 from app.core.security import hash_password, create_access_token
+from app.core.config import settings
 
 
 def make_auth_headers(user: dict) -> dict:
@@ -92,8 +93,9 @@ def test_setup(db_engine):
         session.add_all([e1, e2])
         session.commit()
 
-        # Dummy PDF file on disk
-        upload_dir = Path("uploads/test_submissions")
+        # Dummy PDF file on disk - use the test environment's upload directories (redirected by test fixture)
+        from app.core.config import settings
+        upload_dir = settings.UPLOAD_DIR  # This is redirected by the test fixture
         upload_dir.mkdir(parents=True, exist_ok=True)
         pdf_path1 = upload_dir / f"test_sub_s1_{uuid.uuid4().hex[:6]}.pdf"
         pdf_path1.write_bytes(b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF")
@@ -484,7 +486,9 @@ def test_non_pdf_preview_fallback(client, test_setup, db_engine):
     """Previewing an unsupported format returns 415; corrupted DOCX returns 422 with guidance."""
     t1_headers = make_auth_headers(test_setup["t1"])
     as_id = test_setup["assignment_id"]
-    upload_dir = Path("uploads/test_submissions")
+    # Use the test environment's upload directories (redirected by test fixture)
+    from app.core.config import settings
+    upload_dir = settings.UPLOAD_DIR  # This is redirected by the test fixture
 
     # 1. Test unsupported file format (e.g. .zip) returns 415
     zip_path = upload_dir / f"test_sub_unsupported_{uuid.uuid4().hex[:6]}.zip"

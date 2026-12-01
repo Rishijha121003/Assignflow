@@ -167,8 +167,9 @@ def docx_preview_env(db_engine):
         ])
         session.commit()
 
-        # Files on disk
-        test_dir = Path("uploads/test_docx_preview")
+        # Files on disk - use the test environment's upload directories (redirected by test fixture)
+        from app.core.config import settings
+        test_dir = settings.UPLOAD_DIR  # This is redirected by the test fixture
         test_dir.mkdir(parents=True, exist_ok=True)
 
         # 1. Valid DOCX with headings, paragraphs, and table
@@ -294,7 +295,9 @@ def test_docx_preview_sanitizes_untrusted_html(client, db_engine, docx_preview_e
     """Verify DOCX preview sanitizes dangerous elements, scripts, event handlers, and remote URLs."""
     t1 = docx_preview_env["t1"]
     assign_id = docx_preview_env["assignment_id"]
-    test_dir = Path("uploads/test_docx_preview")
+    # Use the test environment's upload directories (redirected by test fixture)
+    from app.core.config import settings
+    test_dir = settings.UPLOAD_DIR  # This is redirected by the test fixture
 
     # Build DOCX with script, event handler, javascript: href, and remote img
     xss_docx_bytes = create_test_docx(

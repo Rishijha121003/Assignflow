@@ -117,7 +117,7 @@ export function CalendarPage() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-6">
       <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
@@ -129,12 +129,12 @@ export function CalendarPage() {
           <div className="h-[3px] w-9 rounded-full bg-[#3478F6] mt-2.5" />
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2.5">
           <select
             aria-label="Filter calendar by class"
             value={classFilter}
             onChange={(e) => setClassFilter(e.target.value)}
-            className="h-10 rounded-[10px] border border-slate-200 bg-white px-3 text-sm text-slate-700 outline-none focus:border-[#3478F6]"
+            className="h-11 sm:h-10 w-full sm:w-auto rounded-[10px] border border-slate-200 bg-white px-3 text-base sm:text-sm text-slate-700 outline-none focus:border-[#3478F6]"
           >
             <option value="all">All Classes</option>
             {classes.map((cls) => (
@@ -144,11 +144,11 @@ export function CalendarPage() {
             ))}
           </select>
 
-          <div className="inline-flex rounded-[10px] border border-slate-200 bg-white p-1">
+          <div className="grid grid-cols-2 sm:inline-flex rounded-[10px] border border-slate-200 bg-white p-1">
             <button
               type="button"
               onClick={() => setViewMode("month")}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer ${
+              className={`inline-flex min-h-11 sm:min-h-0 items-center justify-center gap-1.5 rounded-lg px-3 py-2 sm:py-1.5 text-xs font-semibold cursor-pointer ${
                 viewMode === "month" ? "bg-[#3478F6] text-white" : "text-slate-600 hover:text-slate-900"
               }`}
             >
@@ -158,7 +158,7 @@ export function CalendarPage() {
             <button
               type="button"
               onClick={() => setViewMode("list")}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer ${
+              className={`inline-flex min-h-11 sm:min-h-0 items-center justify-center gap-1.5 rounded-lg px-3 py-2 sm:py-1.5 text-xs font-semibold cursor-pointer ${
                 viewMode === "list" ? "bg-[#3478F6] text-white" : "text-slate-600 hover:text-slate-900"
               }`}
             >
@@ -188,7 +188,10 @@ export function CalendarPage() {
         <Card>
           <CardHeader>
             <CardTitle>Upcoming &amp; Past Deadlines ({filteredAssignments.length})</CardTitle>
-            <Link to="/assignments" className="text-xs font-semibold text-emerald-700 hover:underline">
+            <Link
+              to="/assignments"
+              className="inline-flex min-h-11 sm:min-h-0 items-center text-xs font-semibold text-emerald-700 hover:underline"
+            >
               Open Assignments &rarr;
             </Link>
           </CardHeader>
@@ -208,8 +211,10 @@ export function CalendarPage() {
                       className="rounded-xl border border-slate-200/80 bg-white/80 px-4 py-3 flex flex-wrap items-center justify-between gap-3"
                     >
                       <div className="min-w-0">
-                        <p className="text-sm font-bold text-slate-900 truncate">{a.title}</p>
-                        <p className="text-xs text-slate-500 mt-0.5">
+                        <p className="text-sm font-bold text-slate-900 break-words [overflow-wrap:anywhere]">
+                          {a.title}
+                        </p>
+                        <p className="text-xs text-slate-500 mt-0.5 break-words [overflow-wrap:anywhere]">
                           {a.class_name || a.subject} &middot;{" "}
                           {new Date(a.due_date).toLocaleString()}
                         </p>
@@ -247,7 +252,7 @@ export function CalendarPage() {
               </div>
             </CardHeader>
             <CardContent>
-              <div className="grid grid-cols-7 gap-1 text-center text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-2">
+              <div className="grid grid-cols-7 gap-1 sm:gap-1.5 text-center text-[10px] sm:text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-2">
                 {WEEKDAYS.map((day) => (
                   <div key={day} className="py-1">
                     {day}
@@ -255,7 +260,7 @@ export function CalendarPage() {
                 ))}
               </div>
 
-              <div className="grid grid-cols-7 gap-1.5">
+              <div className="grid grid-cols-7 gap-1 sm:gap-1.5">
                 {monthDays.map((dayDate) => {
                   const key = toLocalDateKey(dayDate);
                   const inMonth = dayDate.getMonth() === cursorMonth;
@@ -267,8 +272,9 @@ export function CalendarPage() {
                     <button
                       key={key}
                       type="button"
+                      aria-label={`${key}${dayEvents.length > 0 ? `, ${dayEvents.length} deadline(s)` : ""}`}
                       onClick={() => setSelectedDayKey(key)}
-                      className={`min-h-[72px] sm:min-h-[84px] rounded-xl border p-1.5 text-left transition-all flex flex-col justify-between cursor-pointer ${
+                      className={`min-h-[52px] sm:min-h-[84px] rounded-xl border p-1 sm:p-1.5 text-left transition-all flex flex-col justify-between items-center sm:items-stretch cursor-pointer ${
                         isSelected
                           ? "border-emerald-500 bg-emerald-50/70 ring-2 ring-emerald-500/20"
                           : inMonth
@@ -285,21 +291,31 @@ export function CalendarPage() {
                       </span>
 
                       {dayEvents.length > 0 ? (
-                        <div className="space-y-0.5 w-full">
-                          {dayEvents.slice(0, 2).map((ev) => (
-                            <div
-                              key={ev.id}
-                              className="truncate rounded bg-emerald-100/85 px-1 py-0.5 text-[10px] font-semibold text-emerald-900"
-                            >
-                              {ev.title}
-                            </div>
-                          ))}
-                          {dayEvents.length > 2 ? (
-                            <div className="text-[10px] font-semibold text-slate-500 px-1">
-                              +{dayEvents.length - 2} more
-                            </div>
-                          ) : null}
-                        </div>
+                        <>
+                          <div className="sm:hidden flex items-center justify-center gap-0.5 pb-0.5">
+                            <span className="h-1.5 w-1.5 rounded-full bg-emerald-600" />
+                            {dayEvents.length > 1 ? (
+                              <span className="text-[10px] font-bold text-emerald-800 leading-none">
+                                {dayEvents.length}
+                              </span>
+                            ) : null}
+                          </div>
+                          <div className="hidden sm:block space-y-0.5 w-full">
+                            {dayEvents.slice(0, 2).map((ev) => (
+                              <div
+                                key={ev.id}
+                                className="truncate rounded bg-emerald-100/85 px-1 py-0.5 text-[10px] font-semibold text-emerald-900"
+                              >
+                                {ev.title}
+                              </div>
+                            ))}
+                            {dayEvents.length > 2 ? (
+                              <div className="text-[10px] font-semibold text-slate-500 px-1">
+                                +{dayEvents.length - 2} more
+                              </div>
+                            ) : null}
+                          </div>
+                        </>
                       ) : null}
                     </button>
                   );
@@ -332,12 +348,14 @@ export function CalendarPage() {
                       >
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0">
-                            <p className="text-sm font-bold text-slate-900 truncate">{ev.title}</p>
-                            <p className="text-xs text-slate-500 mt-0.5">
+                            <p className="text-sm font-bold text-slate-900 break-words [overflow-wrap:anywhere]">
+                              {ev.title}
+                            </p>
+                            <p className="text-xs text-slate-500 mt-0.5 break-words [overflow-wrap:anywhere]">
                               {ev.class_name || ev.subject} &middot; Due {formatLocalTime(ev.due_date)}
                             </p>
                           </div>
-                          <Badge tone={badge.tone}>{badge.label}</Badge>
+                          <Badge tone={badge.tone} className="shrink-0">{badge.label}</Badge>
                         </div>
                         <div className="flex items-center justify-between text-xs text-slate-600">
                           <span>Max Marks: {ev.max_marks}</span>

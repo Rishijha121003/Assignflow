@@ -1,11 +1,12 @@
 import { zodResolver } from "@hookform/resolvers/zod";
-import { MotionConfig, motion, type Variants } from "framer-motion";
-import { BookOpen, Eye, EyeOff, GraduationCap } from "lucide-react";
+import { AnimatePresence, MotionConfig, motion, type Variants } from "framer-motion";
+import { BookOpen, ChevronDown, ChevronLeft, Eye, EyeOff, GraduationCap } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { Link, useNavigate } from "react-router-dom";
 import { z } from "zod";
 import authWave from "@/assets/auth-wave.jpg";
+import mobileWelcomeImg from "@/assets/mobile-welcome.jpg";
 import { ApiError } from "@/lib/api/client";
 import { useAuth } from "./useAuth";
 
@@ -129,8 +130,15 @@ export function AuthPage() {
   const [showRegisterPassword, setShowRegisterPassword] = useState(false);
   const [showLoginPassword, setShowLoginPassword] = useState(false);
   const { login, register: registerUser, sessionExpired } = useAuth();
+  const [showMobileWelcome, setShowMobileWelcome] = useState(() => !sessionExpired);
   const navigate = useNavigate();
   const isDesktop = useIsDesktop();
+
+  useEffect(() => {
+    if (sessionExpired) {
+      setShowMobileWelcome(false);
+    }
+  }, [sessionExpired]);
 
   const loginForm = useForm<LoginFormValues>({
     resolver: zodResolver(loginSchema),
@@ -175,7 +183,7 @@ export function AuthPage() {
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="af-auth-font relative min-h-screen w-full antialiased bg-gradient-to-br from-[#DCE8F8] via-[#E6EFFA] to-[#D4E3F6] flex items-center justify-center p-4 sm:p-6 lg:p-8 overflow-hidden">
+      <div className="af-auth-font relative min-h-screen w-full antialiased bg-gradient-to-br from-[#DCE8F8] via-[#E6EFFA] to-[#D4E3F6] flex flex-col items-center justify-center p-4 sm:p-6 lg:p-8 overflow-hidden">
         {/* Outer Wave Backdrop Illustrations */}
         <div aria-hidden="true" className="pointer-events-none fixed inset-0 overflow-hidden">
           {/* Top-left layered wave */}
@@ -240,18 +248,122 @@ export function AuthPage() {
           </motion.svg>
         </div>
 
+        <AnimatePresence initial={false}>
+          {showMobileWelcome ? (
+            <motion.div
+              key="mobile-welcome-shutter"
+              initial={{ height: 0 }}
+              animate={{ height: "100dvh" }}
+              exit={{ height: 0 }}
+              transition={{ duration: 0.62, ease: [0.22, 1, 0.36, 1] }}
+              className="md:hidden fixed inset-x-0 top-0 z-30 w-full bg-[#F5F4FB] overflow-hidden shadow-[0_24px_60px_-8px_rgba(46,26,107,0.35)]"
+            >
+              <div className="h-[100dvh] w-full px-6 pt-12 pb-10 flex flex-col justify-between text-center">
+              <div className="flex justify-center">
+                <span className="inline-flex items-center gap-2.5">
+                  <svg
+                    width="32"
+                    height="32"
+                    viewBox="0 0 32 32"
+                    fill="none"
+                    aria-hidden="true"
+                    className="shrink-0"
+                  >
+                    <rect width="32" height="32" rx="9" fill="#2E1A6B" />
+                    <path
+                      d="M6 21C10 17.5 13.5 23 18 19.5C21.5 16.8 24 18 26 16.5"
+                      stroke="#C4B5FD"
+                      strokeWidth="2.4"
+                      strokeLinecap="round"
+                    />
+                    <path
+                      d="M11 15.5L16 8.5L21 15.5"
+                      stroke="#FFFFFF"
+                      strokeWidth="2.4"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                    <path
+                      d="M13 13.5H19"
+                      stroke="#E5B869"
+                      strokeWidth="2.2"
+                      strokeLinecap="round"
+                    />
+                  </svg>
+                  <span className="af-auth-display text-xl font-extrabold tracking-tight text-[#111B3A]">
+                    Assign<span className="text-[#6D55B5]">Flow</span>
+                  </span>
+                </span>
+              </div>
+
+              <div className="my-auto py-4 flex items-center justify-center">
+                <img
+                  src={mobileWelcomeImg}
+                  alt="AssignFlow academic workspace"
+                  className="w-full max-w-[300px] max-h-[38dvh] object-contain mix-blend-multiply select-none"
+                />
+              </div>
+
+              <div className="space-y-6">
+                <div className="space-y-2.5">
+                  <h2 className="af-auth-display text-[32px] font-extrabold tracking-tight text-[#111B3A] leading-[1.12]">
+                    Assignments,
+                    <br />
+                    Simplified.
+                  </h2>
+                  <p className="text-[13px] text-slate-600 leading-relaxed max-w-[280px] mx-auto">
+                    One platform to manage classes, submissions and academic progress.
+                  </p>
+                </div>
+
+                <div className="space-y-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setShowMobileWelcome(false)}
+                    className="w-full min-h-13 rounded-full bg-[#2E1A6B] px-6 text-base font-semibold text-white shadow-[0_12px_28px_-8px_rgba(46,26,107,0.45)] hover:bg-[#231354] active:scale-[0.98] transition-all cursor-pointer"
+                  >
+                    Get Started
+                  </button>
+                  <div className="flex justify-center text-[#2E1A6B]/75" aria-hidden="true">
+                    <ChevronDown className="h-4 w-4" />
+                  </div>
+                </div>
+              </div>
+              </div>
+              {/* Bottom Rolling Shutter Cylinder Bar */}
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-0 bottom-0 h-3.5 bg-gradient-to-b from-[#ECE9FA] via-[#D8D2F2] to-[#B9AFDF] border-t border-white/80 shadow-[0_6px_18px_rgba(46,26,107,0.28)] flex items-center justify-center"
+              >
+                <span className="h-1 w-12 rounded-full bg-[#2E1A6B]/25" />
+              </div>
+            </motion.div>
+          ) : null}
+        </AnimatePresence>
+
         <motion.div
+          id="auth-form-card"
           initial={{ opacity: 0, y: 14, scale: 0.99 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
           transition={{ duration: 0.48, ease: SPLIT_EASE }}
-          className="relative z-10 w-full max-w-[960px] lg:min-h-[580px] rounded-2xl bg-[#F4F7FA] shadow-[0_28px_70px_-18px_rgba(27,77,107,0.22)] overflow-hidden flex flex-col lg:grid lg:grid-cols-2"
+          className="relative z-10 w-full max-w-[540px] lg:max-w-[960px] lg:min-h-[580px] rounded-2xl bg-[#F4F7FA] shadow-[0_28px_70px_-18px_rgba(27,77,107,0.22)] overflow-hidden flex flex-col lg:grid lg:grid-cols-2"
         >
           {/* Mobile Header & Segmented Switcher */}
-          <header className="lg:hidden px-6 pt-5 pb-4 flex items-center justify-between gap-4 border-b border-slate-200/70 bg-[#F4F7FA]">
-            <AssignFlowLogoMark />
+          <header className="lg:hidden px-4 sm:px-6 pt-4 pb-3.5 flex flex-wrap items-center justify-between gap-2.5 border-b border-slate-200/70 bg-[#F4F7FA]">
+            <div className="flex items-center gap-2 min-w-0">
+              <button
+                type="button"
+                onClick={() => setShowMobileWelcome(true)}
+                aria-label="Back to welcome"
+                className="md:hidden flex h-10 w-10 -ml-1 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-200/60 cursor-pointer"
+              >
+                <ChevronLeft className="h-4 w-4" />
+              </button>
+              <AssignFlowLogoMark />
+            </div>
 
             <div
-              className="relative grid grid-cols-2 rounded-lg bg-[#E3ECF5] p-1"
+              className="relative grid grid-cols-2 rounded-lg bg-[#E3ECF5] p-1 shrink-0"
               role="tablist"
               aria-label="Authentication mode"
             >
@@ -260,7 +372,7 @@ export function AuthPage() {
                 role="tab"
                 aria-selected={isRegister}
                 onClick={() => switchMode("register")}
-                className={`relative z-10 rounded-md px-3.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3B6E8C] ${
+                className={`relative z-10 min-h-11 sm:min-h-0 rounded-md px-3 sm:px-3.5 py-2 sm:py-1.5 text-xs font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3B6E8C] ${
                   isRegister ? "text-slate-900" : "text-slate-600 hover:text-slate-900"
                 }`}
               >
@@ -278,7 +390,7 @@ export function AuthPage() {
                 role="tab"
                 aria-selected={isLogin}
                 onClick={() => switchMode("login")}
-                className={`relative z-10 rounded-md px-3.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3B6E8C] ${
+                className={`relative z-10 min-h-11 sm:min-h-0 rounded-md px-3 sm:px-3.5 py-2 sm:py-1.5 text-xs font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3B6E8C] ${
                   isLogin ? "text-slate-900" : "text-slate-600 hover:text-slate-900"
                 }`}
               >
@@ -306,10 +418,10 @@ export function AuthPage() {
                   : { opacity: 0, x: 0, y: 6 }
             }
             transition={isDesktop ? SPLIT_TRANSITION : MOBILE_PANEL_TRANSITION}
-            className={`flex flex-col justify-between bg-[#F4F7FA] px-6 py-8 sm:px-12 lg:px-12 lg:py-10 ${
+            className={`flex flex-col justify-between bg-[#F4F7FA] px-5 py-6 sm:px-10 sm:py-8 lg:px-12 lg:py-10 ${
               isRegister
                 ? "relative flex-1 pointer-events-auto z-10"
-                : "absolute inset-x-0 top-[68px] bottom-0 pointer-events-none z-0 lg:static"
+                : "hidden lg:flex lg:static pointer-events-none z-0"
             }`}
           >
             <motion.div
@@ -365,7 +477,7 @@ export function AuthPage() {
                     placeholder="Dr. Jane Foster"
                     tabIndex={isRegister ? 0 : -1}
                     aria-invalid={Boolean(registerForm.formState.errors.full_name) || undefined}
-                    className={`h-10 w-full rounded-md border bg-white px-3 text-sm font-medium text-[#0F2437] placeholder:font-normal placeholder:text-slate-400 outline-none transition-colors ${
+                    className={`h-11 sm:h-10 w-full rounded-md border bg-white px-3 text-base sm:text-sm font-medium text-[#0F2437] placeholder:font-normal placeholder:text-slate-400 outline-none transition-colors ${
                       registerForm.formState.errors.full_name
                         ? "border-red-400 focus:ring-3 focus:ring-red-500/15"
                         : "border-slate-300 focus:border-[#3B6E8C] focus:ring-3 focus:ring-[#3B6E8C]/15"
@@ -390,7 +502,7 @@ export function AuthPage() {
                     placeholder="name@college.edu"
                     tabIndex={isRegister ? 0 : -1}
                     aria-invalid={Boolean(registerForm.formState.errors.email) || undefined}
-                    className={`h-10 w-full rounded-md border bg-white px-3 text-sm font-medium text-[#0F2437] placeholder:font-normal placeholder:text-slate-400 outline-none transition-colors ${
+                    className={`h-11 sm:h-10 w-full rounded-md border bg-white px-3 text-base sm:text-sm font-medium text-[#0F2437] placeholder:font-normal placeholder:text-slate-400 outline-none transition-colors ${
                       registerForm.formState.errors.email
                         ? "border-red-400 focus:ring-3 focus:ring-red-500/15"
                         : "border-slate-300 focus:border-[#3B6E8C] focus:ring-3 focus:ring-[#3B6E8C]/15"
@@ -416,7 +528,7 @@ export function AuthPage() {
                       placeholder="Minimum 6 characters"
                       tabIndex={isRegister ? 0 : -1}
                       aria-invalid={Boolean(registerForm.formState.errors.password) || undefined}
-                      className={`h-10 w-full rounded-md border bg-white pl-3 pr-9 text-sm font-medium text-[#0F2437] placeholder:font-normal placeholder:text-slate-400 outline-none transition-colors ${
+                      className={`h-11 sm:h-10 w-full rounded-md border bg-white pl-3 pr-11 sm:pr-9 text-base sm:text-sm font-medium text-[#0F2437] placeholder:font-normal placeholder:text-slate-400 outline-none transition-colors ${
                         registerForm.formState.errors.password
                           ? "border-red-400 focus:ring-3 focus:ring-red-500/15"
                           : "border-slate-300 focus:border-[#3B6E8C] focus:ring-3 focus:ring-[#3B6E8C]/15"
@@ -432,7 +544,7 @@ export function AuthPage() {
                           ? "Hide registration password"
                           : "Show registration password"
                       }
-                      className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-slate-400 hover:text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3B6E8C] cursor-pointer"
+                      className="absolute right-0.5 sm:right-1.5 top-1/2 -translate-y-1/2 flex h-11 w-11 sm:h-8 sm:w-8 items-center justify-center rounded text-slate-400 hover:text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3B6E8C] cursor-pointer"
                     >
                       {showRegisterPassword ? (
                         <EyeOff className="h-4 w-4" />
@@ -457,7 +569,7 @@ export function AuthPage() {
                       aria-checked={selectedRole === "student"}
                       tabIndex={isRegister ? 0 : -1}
                       onClick={() => registerForm.setValue("role", "student", { shouldValidate: true })}
-                      className={`relative flex items-center justify-center gap-1.5 rounded-md border py-2 text-xs font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3B6E8C] ${
+                      className={`relative flex min-h-11 sm:min-h-0 items-center justify-center gap-1.5 rounded-md border py-2.5 sm:py-2 text-xs font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3B6E8C] ${
                         selectedRole === "student"
                           ? "border-transparent text-[#1B4D6B]"
                           : "border-slate-300 bg-white/70 text-slate-500 hover:bg-white"
@@ -480,7 +592,7 @@ export function AuthPage() {
                       aria-checked={selectedRole === "teacher"}
                       tabIndex={isRegister ? 0 : -1}
                       onClick={() => registerForm.setValue("role", "teacher", { shouldValidate: true })}
-                      className={`relative flex items-center justify-center gap-1.5 rounded-md border py-2 text-xs font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3B6E8C] ${
+                      className={`relative flex min-h-11 sm:min-h-0 items-center justify-center gap-1.5 rounded-md border py-2.5 sm:py-2 text-xs font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3B6E8C] ${
                         selectedRole === "teacher"
                           ? "border-transparent text-[#1B4D6B]"
                           : "border-slate-300 bg-white/70 text-slate-500 hover:bg-white"
@@ -504,7 +616,7 @@ export function AuthPage() {
                     type="submit"
                     tabIndex={isRegister ? 0 : -1}
                     disabled={registerForm.formState.isSubmitting}
-                    className="h-10 w-full rounded-md bg-[#B8CFE5] px-4 text-sm font-semibold text-[#1B3A52] transition-all hover:bg-[#A3C2DF] active:scale-[0.99] disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3B6E8C] focus-visible:ring-offset-2"
+                    className="h-11 sm:h-10 w-full rounded-md bg-[#B8CFE5] px-4 text-sm font-semibold text-[#1B3A52] transition-all hover:bg-[#A3C2DF] active:scale-[0.99] disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3B6E8C] focus-visible:ring-offset-2"
                   >
                     {registerForm.formState.isSubmitting ? "Creating account..." : "Create Account"}
                   </button>
@@ -517,7 +629,7 @@ export function AuthPage() {
                   type="button"
                   tabIndex={isRegister ? 0 : -1}
                   onClick={() => switchMode("login")}
-                  className="font-semibold text-[#2D6483] hover:underline cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3B6E8C] rounded"
+                  className="inline-flex min-h-11 sm:min-h-0 items-center px-1 font-semibold text-[#2D6483] hover:underline cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3B6E8C] rounded"
                 >
                   Sign In
                 </button>
@@ -525,11 +637,11 @@ export function AuthPage() {
             </motion.div>
 
             <footer className="pt-3 flex items-center justify-center gap-4 text-[11px] text-slate-400">
-              <Link to="/privacy" tabIndex={isRegister ? 0 : -1} className="hover:text-slate-600">
+              <Link to="/privacy" tabIndex={isRegister ? 0 : -1} className="inline-flex min-h-11 sm:min-h-0 items-center px-1 hover:text-slate-600">
                 Privacy Policy
               </Link>
               <span aria-hidden="true">&middot;</span>
-              <Link to="/terms" tabIndex={isRegister ? 0 : -1} className="hover:text-slate-600">
+              <Link to="/terms" tabIndex={isRegister ? 0 : -1} className="inline-flex min-h-11 sm:min-h-0 items-center px-1 hover:text-slate-600">
                 Terms &amp; Conditions
               </Link>
             </footer>
@@ -547,10 +659,10 @@ export function AuthPage() {
                   : { opacity: 0, x: 0, y: 6 }
             }
             transition={isDesktop ? SPLIT_TRANSITION : MOBILE_PANEL_TRANSITION}
-            className={`flex flex-col justify-between bg-[#F4F7FA] px-6 py-8 sm:px-12 lg:px-12 lg:py-10 ${
+            className={`flex flex-col justify-between bg-[#F4F7FA] px-5 py-6 sm:px-10 sm:py-8 lg:px-12 lg:py-10 ${
               isLogin
                 ? "relative flex-1 pointer-events-auto z-10"
-                : "absolute inset-x-0 top-[68px] bottom-0 pointer-events-none z-0 lg:static"
+                : "hidden lg:flex lg:static pointer-events-none z-0"
             }`}
           >
             <motion.div
@@ -606,7 +718,7 @@ export function AuthPage() {
                     placeholder="name@college.edu"
                     tabIndex={isLogin ? 0 : -1}
                     aria-invalid={Boolean(loginForm.formState.errors.email) || undefined}
-                    className={`h-10 w-full rounded-md border bg-white px-3 text-sm font-medium text-[#0F2437] placeholder:font-normal placeholder:text-slate-400 outline-none transition-colors ${
+                    className={`h-11 sm:h-10 w-full rounded-md border bg-white px-3 text-base sm:text-sm font-medium text-[#0F2437] placeholder:font-normal placeholder:text-slate-400 outline-none transition-colors ${
                       loginForm.formState.errors.email
                         ? "border-red-400 focus:ring-3 focus:ring-red-500/15"
                         : "border-slate-300 focus:border-[#3B6E8C] focus:ring-3 focus:ring-[#3B6E8C]/15"
@@ -632,7 +744,7 @@ export function AuthPage() {
                       placeholder="Enter your password"
                       tabIndex={isLogin ? 0 : -1}
                       aria-invalid={Boolean(loginForm.formState.errors.password) || undefined}
-                      className={`h-10 w-full rounded-md border bg-white pl-3 pr-9 text-sm font-medium text-[#0F2437] placeholder:font-normal placeholder:text-slate-400 outline-none transition-colors ${
+                      className={`h-11 sm:h-10 w-full rounded-md border bg-white pl-3 pr-11 sm:pr-9 text-base sm:text-sm font-medium text-[#0F2437] placeholder:font-normal placeholder:text-slate-400 outline-none transition-colors ${
                         loginForm.formState.errors.password
                           ? "border-red-400 focus:ring-3 focus:ring-red-500/15"
                           : "border-slate-300 focus:border-[#3B6E8C] focus:ring-3 focus:ring-[#3B6E8C]/15"
@@ -644,7 +756,7 @@ export function AuthPage() {
                       tabIndex={isLogin ? 0 : -1}
                       onClick={() => setShowLoginPassword((prev) => !prev)}
                       aria-label={showLoginPassword ? "Hide password" : "Show password"}
-                      className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-slate-400 hover:text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3B6E8C] cursor-pointer"
+                      className="absolute right-0.5 sm:right-1.5 top-1/2 -translate-y-1/2 flex h-11 w-11 sm:h-8 sm:w-8 items-center justify-center rounded text-slate-400 hover:text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3B6E8C] cursor-pointer"
                     >
                       {showLoginPassword ? (
                         <EyeOff className="h-4 w-4" />
@@ -665,7 +777,7 @@ export function AuthPage() {
                     type="submit"
                     tabIndex={isLogin ? 0 : -1}
                     disabled={loginForm.formState.isSubmitting}
-                    className="h-10 w-full rounded-md bg-[#B8CFE5] px-4 text-sm font-semibold text-[#1B3A52] transition-all hover:bg-[#A3C2DF] active:scale-[0.99] disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3B6E8C] focus-visible:ring-offset-2"
+                    className="h-11 sm:h-10 w-full rounded-md bg-[#B8CFE5] px-4 text-sm font-semibold text-[#1B3A52] transition-all hover:bg-[#A3C2DF] active:scale-[0.99] disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3B6E8C] focus-visible:ring-offset-2"
                   >
                     {loginForm.formState.isSubmitting ? "Signing in..." : "Sign In"}
                   </button>
@@ -678,7 +790,7 @@ export function AuthPage() {
                   type="button"
                   tabIndex={isLogin ? 0 : -1}
                   onClick={() => switchMode("register")}
-                  className="font-semibold text-[#2D6483] hover:underline cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3B6E8C] rounded"
+                  className="inline-flex min-h-11 sm:min-h-0 items-center px-1 font-semibold text-[#2D6483] hover:underline cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3B6E8C] rounded"
                 >
                   Create Account
                 </button>
@@ -686,11 +798,11 @@ export function AuthPage() {
             </motion.div>
 
             <footer className="pt-3 flex items-center justify-center gap-4 text-[11px] text-slate-400">
-              <Link to="/privacy" tabIndex={isLogin ? 0 : -1} className="hover:text-slate-600">
+              <Link to="/privacy" tabIndex={isLogin ? 0 : -1} className="inline-flex min-h-11 sm:min-h-0 items-center px-1 hover:text-slate-600">
                 Privacy Policy
               </Link>
               <span aria-hidden="true">&middot;</span>
-              <Link to="/terms" tabIndex={isLogin ? 0 : -1} className="hover:text-slate-600">
+              <Link to="/terms" tabIndex={isLogin ? 0 : -1} className="inline-flex min-h-11 sm:min-h-0 items-center px-1 hover:text-slate-600">
                 Terms &amp; Conditions
               </Link>
             </footer>

@@ -15,9 +15,14 @@ BACKEND_DIR = Path(__file__).resolve().parent.parent
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
+# Ensure backend tests always use local storage by default, isolated from developer .env
+os.environ["STORAGE_BACKEND"] = "local"
+
 import app.db.session as db_session_module
 import app.main as main_module
 from app.core.config import settings
+
+settings.STORAGE_BACKEND = "local"
 from app.core.security import create_access_token, hash_password
 from app.db.session import Base, get_db
 from app.main import app
@@ -64,6 +69,8 @@ def isolated_test_environment():
     """Creates schema in the isolated test DB and redirects upload dirs to a temporary directory."""
     Base.metadata.create_all(bind=test_engine)
 
+    orig_storage_backend = settings.STORAGE_BACKEND
+    settings.STORAGE_BACKEND = "local"
     orig_dirs = (
         settings.UPLOAD_DIR,
         settings.SUBMISSIONS_UPLOAD_DIR,
@@ -86,6 +93,7 @@ def isolated_test_environment():
         try:
             yield
         finally:
+            settings.STORAGE_BACKEND = orig_storage_backend
             (
                 settings.UPLOAD_DIR,
                 settings.SUBMISSIONS_UPLOAD_DIR,
@@ -98,6 +106,7 @@ def isolated_test_environment():
 @pytest.fixture(autouse=True)
 def reset_test_tables_between_tests(isolated_test_environment):
     """Ensures every test function runs against clean non-user tables without leaking state."""
+    settings.STORAGE_BACKEND = "local"
     yield
     with test_engine.begin() as conn:
         for table in reversed(Base.metadata.sorted_tables):

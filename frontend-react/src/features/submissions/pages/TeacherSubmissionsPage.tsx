@@ -148,7 +148,7 @@ export function TeacherSubmissionsPage() {
               onChange={(e) => setSearchTerm(e.target.value)}
               placeholder="Search student or assignment..."
               aria-label="Search submissions"
-              className="h-10 w-full rounded-[10px] border border-slate-200 bg-white pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 outline-none focus:border-[#3478F6]"
+              className="h-11 sm:h-10 w-full rounded-[10px] border border-slate-200 bg-white pl-9 pr-3 text-base sm:text-sm text-slate-900 placeholder:text-slate-400 outline-none focus:border-[#3478F6]"
             />
           </div>
 
@@ -156,7 +156,7 @@ export function TeacherSubmissionsPage() {
             aria-label="Filter by class"
             value={classFilter}
             onChange={(e) => setClassFilter(e.target.value)}
-            className="h-10 rounded-[10px] border border-slate-200 bg-white px-3 text-sm text-slate-700 outline-none focus:border-[#3478F6]"
+            className="h-11 sm:h-10 rounded-[10px] border border-slate-200 bg-white px-3 text-base sm:text-sm text-slate-700 outline-none focus:border-[#3478F6]"
           >
             <option value="all">All Classes</option>
             {classOptions.map((c) => (
@@ -170,7 +170,7 @@ export function TeacherSubmissionsPage() {
             aria-label="Filter by assignment"
             value={assignmentFilter}
             onChange={(e) => setAssignmentFilter(e.target.value)}
-            className="h-10 rounded-[10px] border border-slate-200 bg-white px-3 text-sm text-slate-700 outline-none focus:border-[#3478F6]"
+            className="h-11 sm:h-10 rounded-[10px] border border-slate-200 bg-white px-3 text-base sm:text-sm text-slate-700 outline-none focus:border-[#3478F6]"
           >
             <option value="all">All Assignments</option>
             {assignmentOptions.map(([id, title]) => (
@@ -184,7 +184,7 @@ export function TeacherSubmissionsPage() {
             aria-label="Filter by status"
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
-            className="h-10 rounded-[10px] border border-slate-200 bg-white px-3 text-sm text-slate-700 outline-none focus:border-[#3478F6]"
+            className="h-11 sm:h-10 rounded-[10px] border border-slate-200 bg-white px-3 text-base sm:text-sm text-slate-700 outline-none focus:border-[#3478F6]"
           >
             <option value="all">All Statuses</option>
             <option value="pending">Pending Grading</option>
@@ -321,15 +321,21 @@ export function TeacherSubmissionsPage() {
                       className="rounded-xl border border-slate-200/80 bg-white/80 p-4 space-y-2.5"
                     >
                       <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <p className="font-bold text-slate-900">{item.student_name}</p>
-                          <p className="text-xs text-slate-500">
-                            {item.assignment_title} &middot; {item.class_name}
+                        <div className="min-w-0">
+                          <p className="font-bold text-slate-900 break-words [overflow-wrap:anywhere]">
+                            {item.student_name}
+                          </p>
+                          <p className="text-xs text-slate-500 break-words [overflow-wrap:anywhere]">
+                            {item.student_email}
+                          </p>
+                          <p className="text-xs text-slate-600 mt-0.5 break-words [overflow-wrap:anywhere]">
+                            {item.assignment_title} &middot; {item.class_name} &middot; Attempt #{item.attempt_number}
                           </p>
                         </div>
-                        <div className="flex gap-1">
+                        <div className="flex flex-wrap justify-end gap-1 shrink-0">
                           <Badge tone={badge.tone}>{badge.label}</Badge>
                           {item.is_late ? <Badge tone="red">Late</Badge> : null}
+                          {item.reevaluation_id ? <Badge tone="blue">Re-eval</Badge> : null}
                         </div>
                       </div>
                       <div className="flex items-center justify-between text-xs text-slate-600">
@@ -346,6 +352,16 @@ export function TeacherSubmissionsPage() {
                         >
                           Grade &amp; Versions
                         </Button>
+                        {item.preview_url && isPreviewable(item.file_name) ? (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => setPreviewTarget(item)}
+                          >
+                            <ExternalLink className="h-3.5 w-3.5" />
+                            Preview
+                          </Button>
+                        ) : null}
                         {item.download_url ? (
                           <Button
                             variant="ghost"
@@ -364,6 +380,7 @@ export function TeacherSubmissionsPage() {
                               );
                             }}
                           >
+                            <Download className="h-3.5 w-3.5" />
                             Download
                           </Button>
                         ) : null}
@@ -387,6 +404,8 @@ export function TeacherSubmissionsPage() {
         open={Boolean(previewTarget)}
         title={previewTarget?.file_name ?? "Submission"}
         previewUrl={previewTarget?.preview_url ?? null}
+        downloadUrl={previewTarget?.download_url ?? null}
+        fileName={previewTarget?.file_name}
         onClose={() => setPreviewTarget(null)}
       />
     </div>

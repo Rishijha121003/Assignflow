@@ -1,12 +1,16 @@
+import { Download, ExternalLink } from "lucide-react";
 import { useEffect, useState } from "react";
+import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
-import { ErrorState, LoadingState } from "@/components/ui/StateFeedback";
-import { fetchAuthenticatedPreview } from "@/lib/api/client";
+import { EmptyState, ErrorState, LoadingState } from "@/components/ui/StateFeedback";
+import { downloadAuthenticatedFile, fetchAuthenticatedPreview } from "@/lib/api/client";
 
 interface FilePreviewDialogProps {
   open: boolean;
   title: string;
   previewUrl: string | null;
+  downloadUrl?: string | null;
+  fileName?: string;
   onClose: () => void;
 }
 
@@ -14,6 +18,8 @@ export function FilePreviewDialog({
   open,
   title,
   previewUrl,
+  downloadUrl,
+  fileName,
   onClose,
 }: FilePreviewDialogProps) {
   const [preview, setPreview] = useState<{
@@ -22,9 +28,12 @@ export function FilePreviewDialog({
   } | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
+  const [downloading, setDownloading] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
+    setDownloadError(null);
     if (!open || !previewUrl) {
       setPreview(null);
       setError(null);
@@ -72,12 +81,25 @@ export function FilePreviewDialog({
 
   const isHtmlPreview = preview?.contentType.toLowerCase().includes("text/html") ?? false;
 
+  const handleDownload = async () => {
+    if (!downloadUrl) return;
+    setDownloading(true);
+    setDownloadError(null);
+    try {
+      await downloadAuthenticatedFile(downloadUrl, fileName || title);
+    } catch (err) {
+      setDownloadError(err instanceof Error ? err.message : "Unable to download file.");
+    } finally {
+      setDownloading(false);
+    }
+  };
+
   return (
     <Dialog
       open={open}
       onClose={onClose}
       title={`Preview — ${title}`}
-      className="flex flex-col w-full max-w-5xl h-[88vh] max-h-[90vh] p-4 sm:p-6 overflow-hidden"
+      className="flex flex-col w-full max-w-5xl h-[88vh] supports-[height:100dvh]:h-[88dvh] max-h-[90vh] supports-[height:100dvh]:max-h-[90dvh] p-4 sm:p-6 overflow-hidden"
       bodyClassName="flex-1 min-h-0 flex flex-col overflow-hidden"
     >
       {loading ? (
@@ -91,21 +113,79 @@ export function FilePreviewDialog({
             onRetry={() => setReloadKey((k) => k + 1)}
           />
         </div>
+      ) : !previewUrl ? (
+        <div className="flex-1 flex items-center justify-center py-8 overflow-y-auto">
+          <EmptyState
+            title="Preview unavailable"
+            description="No preview URL is available for this file."
+            action={
+              downloadUrl ? (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  disabled={downloading}
+                  onClick={() => void handleDownload()}
+                >
+                  <Download className="h-4 w-4" />
+                  {downloading ? "Downloading..." : "Download File"}
+                </Button>
+              ) : undefined
+            }
+          />
+        </div>
       ) : preview ? (
-        isHtmlPreview ? (
-          <iframe
-            src={preview.objectUrl}
-            title={title}
-            sandbox=""
-            className="w-full flex-1 min-h-0 h-full rounded-xl border border-slate-200 bg-white"
-          />
-        ) : (
-          <iframe
-            src={preview.objectUrl}
-            title={title}
-            className="w-full flex-1 min-h-0 h-full rounded-xl border border-slate-200 bg-white"
-          />
-        )
+        <div className="flex-1 min-h-0 flex flex-col gap-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200/80 bg-slate-50/90 px-3 py-2">
+            <span className="text-xs text-slate-600">
+              Having trouble viewing inline? Open in a new tab or download.
+            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <a
+                href={preview.objectUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex min-h-11 sm:min-h-8 items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3478F6]"
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+                Open in New Tab
+              </a>
+              {downloadUrl ? (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  disabled={downloading}
+                  onClick={() => void handleDownload()}
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  {downloading ? "Downloading..." : "Download"}
+                </Button>
+              ) : null}
+            </div>
+          </div>
+
+          {downloadError ? (
+            <p role="alert" className="text-xs font-medium text-red-600">
+              {downloadError}
+            </p>
+          ) : null}
+
+          {isHtmlPreview ? (
+            <iframe
+              src={preview.objectUrl}
+              title={title}
+              sandbox=""
+              className="w-full flex-1 min-h-0 h-full rounded-xl border border-slate-200 bg-white"
+            />
+          ) : (
+            <iframe
+              src={preview.objectUrl}
+              title={title}
+              className="w-full flex-1 min-h-0 h-full rounded-xl border border-slate-200 bg-white"
+            />
+          )}
+        </div>
       ) : null}
     </Dialog>
   );

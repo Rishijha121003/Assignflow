@@ -21,6 +21,7 @@ from app.schemas.submission import (
 from app.services.image_pdf_service import compile_photos_to_pdf, MAX_INPUT_BYTES
 from app.services.policy_service import resolve_effective_policy
 from app.services.storage_service import finalize_staged_upload, stage_file
+from app.services.file_serving import serve_submission_version
 
 logger = logging.getLogger("assignflow.submissions")
 
@@ -313,16 +314,7 @@ def download_submission_version(
     if current_user.role == "student" and sub.student_id != current_user.id:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied.")
 
-    file_p = Path(version.file_path)
-    if not file_p.exists():
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Version file not found on disk.")
-
-    return FileResponse(
-        path=str(file_p),
-        filename=version.file_name,
-        media_type="application/octet-stream",
-        content_disposition_type="attachment",
-    )
+    return serve_submission_version(version, content_disposition="attachment")
 
 
 @router.post(
