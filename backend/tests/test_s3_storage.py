@@ -414,3 +414,206 @@ class TestStageFileIntegration:
         monkeypatch.setattr(backend.s3, "head_object", raise_forbidden)
         with pytest.raises(ClientError):
             backend.commit_staging("staging/any.tmp", "submissions/any.pdf", expected_size=10)
+
+
+class TestS3ApiUploadAndDownloadIntegration:
+    """End-to-end API tests verifying S3 storage_backend persistence and retrieval."""
+
+    @mock_aws
+    def test_s3_assignment_submission_resubmission_and_version_downloads(
+        self, s3_env, client, db_engine, teacher_headers, student_headers, student_user
+    ):
+        """Question PDF, normal submission, resubmission, and version all persist storage_backend='s3' and download."""
+        from datetime import datetime, timedelta, timezone
+        from sqlalchemy import text
+        from sqlalchemy.orm import Session
+        from app.models.assignment import Assignment
+        from app.models.submission import Submission
+        from app.models.submission_version import SubmissionVersion
+
+        s3 = boto3.client("s3", region_name="us-east-1")
+        s3.create_bucket(Bucket="test-bucket")
+
+        cls_resp = client.post("/api/classes", json={"name": "S3 API Class"}, headers=teacher_headers)
+        assert cls_resp.status_code == 201
+        class_id = cls_resp.json()["id"]
+
+        with db_engine.connect() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO assignflow.class_enrollments (class_id, student_id) "
+                    "VALUES (:cid, :sid) ON CONFLICT DO NOTHING"
+                ),
+                {"cid": class_id, "sid": student_user["id"]},
+            )
+            conn.commit()
+
+        question_bytes = b"%PDF-1.4\nQuestion PDF bytes\n%%EOF"
+        due_date = (datetime.now(timezone.utc) + timedelta(days=5)).isoformat()
+        asgn_resp = client.post(
+            "/api/assignments",
+            data={
+                "title": "S3 API Assignment",
+                "subject": "Algorithms",
+                "class_id": str(class_id),
+                "due_date": due_date,
+                "status": "active",
+                "resubmission_policy": "until_due",
+            },
+            files={"file": ("question.pdf", question_bytes, "application/pdf")},
+            headers=teacher_headers,
+        )
+        assert asgn_resp.status_code == 201
+        assignment_id = asgn_resp.json()["id"]
+
+        # Question PDF download works
+        q_dl = client.get(f"/api/assignments/{assignment_id}/download", headers=student_headers)
+        assert q_dl.status_code == 200
+        assert q_dl.content == question_bytes
+
+        # Initial submission
+        sub_bytes_1 = b"%PDF-1.4\nStudent Submission v1\n%%EOF"
+        sub_resp_1 = client.post(
+            f"/api/assignments/{assignment_id}/submissions",
+            files={"file": ("work_v1.pdf", sub_bytes_1, "application/pdf")},
+            headers=student_headers,
+        )
+        assert sub_resp_1.status_code == 201
+        sub_id = sub_resp_1.json()["id"]
+
+        with Session(db_engine) as db:
+            asgn_row = db.query(Assignment).filter(Assignment.id == assignment_id).first()
+            sub_row = db.query(Submission).filter(Submission.id == sub_id).first()
+            ver_row = (
+                db.query(SubmissionVersion)
+                .filter(SubmissionVersion.submission_id == sub_id, SubmissionVersion.version_number == 1)
+                .first()
+            )
+            assert asgn_row.storage_backend == "s3"
+            assert sub_row.storage_backend == "s3"
+            assert ver_row is not None
+            assert ver_row.storage_backend == "s3"
+            ver1_id = ver_row.id
+
+        # Submission download + version download work
+        sub_dl_1 = client.get(
+            f"/api/assignments/{assignment_id}/submissions/{sub_id}/download",
+            headers=student_headers,
+        )
+        assert sub_dl_1.status_code == 200
+        assert sub_dl_1.content == sub_bytes_1
+
+        ver_dl_1 = client.get(f"/api/submissions/versions/{ver1_id}/download", headers=student_headers)
+        assert ver_dl_1.status_code == 200
+        assert ver_dl_1.content == sub_bytes_1
+
+        # Resubmission under until_due
+        sub_bytes_2 = b"%PDF-1.4\nStudent Submission v2\n%%EOF"
+        sub_resp_2 = client.post(
+            f"/api/assignments/{assignment_id}/submissions",
+            files={"file": ("work_v2.pdf", sub_bytes_2, "application/pdf")},
+            headers=student_headers,
+        )
+        assert sub_resp_2.status_code in (200, 201)
+
+        with Session(db_engine) as db:
+            sub_row = db.query(Submission).filter(Submission.id == sub_id).first()
+            ver2_row = (
+                db.query(SubmissionVersion)
+                .filter(SubmissionVersion.id == sub_row.active_version_id)
+                .first()
+            )
+            assert sub_row.storage_backend == "s3"
+            assert ver2_row.storage_backend == "s3"
+            ver2_id = ver2_row.id
+
+        sub_dl_2 = client.get(
+            f"/api/assignments/{assignment_id}/submissions/{sub_id}/download",
+            headers=student_headers,
+        )
+        assert sub_dl_2.status_code == 200
+        assert sub_dl_2.content == sub_bytes_2
+
+        ver_dl_2 = client.get(f"/api/submissions/versions/{ver2_id}/download", headers=student_headers)
+        assert ver_dl_2.status_code == 200
+        assert ver_dl_2.content == sub_bytes_2
+
+    @mock_aws
+    def test_s3_photo_compile_submission_persists_backend_and_downloads(
+        self, s3_env, client, db_engine, teacher_headers, student_headers, student_user
+    ):
+        """Photo-compile submission persists storage_backend='s3' on Submission and SubmissionVersion and downloads."""
+        import io
+        from datetime import datetime, timedelta, timezone
+        from PIL import Image
+        from sqlalchemy import text
+        from sqlalchemy.orm import Session
+        from app.models.submission import Submission
+        from app.models.submission_version import SubmissionVersion
+
+        s3 = boto3.client("s3", region_name="us-east-1")
+        s3.create_bucket(Bucket="test-bucket")
+
+        cls_resp = client.post("/api/classes", json={"name": "S3 Photo Class"}, headers=teacher_headers)
+        assert cls_resp.status_code == 201
+        class_id = cls_resp.json()["id"]
+
+        with db_engine.connect() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO assignflow.class_enrollments (class_id, student_id) "
+                    "VALUES (:cid, :sid) ON CONFLICT DO NOTHING"
+                ),
+                {"cid": class_id, "sid": student_user["id"]},
+            )
+            conn.commit()
+
+        due_date = (datetime.now(timezone.utc) + timedelta(days=5)).isoformat()
+        asgn_resp = client.post(
+            "/api/assignments",
+            json={
+                "title": "Photo Compile S3 Assignment",
+                "subject": "Physics",
+                "class_id": class_id,
+                "due_date": due_date,
+                "status": "active",
+            },
+            headers=teacher_headers,
+        )
+        assert asgn_resp.status_code == 201
+        assignment_id = asgn_resp.json()["id"]
+
+        buf = io.BytesIO()
+        Image.new("RGB", (64, 64), color=(120, 40, 200)).save(buf, format="PNG")
+        img_bytes = buf.getvalue()
+
+        compile_resp = client.post(
+            "/api/submissions/upload-photos",
+            data={"assignment_id": str(assignment_id)},
+            files=[("photos", ("page1.png", img_bytes, "image/png"))],
+            headers=student_headers,
+        )
+        assert compile_resp.status_code == 201
+        sub_id = compile_resp.json()["id"]
+
+        with Session(db_engine) as db:
+            sub_row = db.query(Submission).filter(Submission.id == sub_id).first()
+            ver_row = (
+                db.query(SubmissionVersion)
+                .filter(SubmissionVersion.submission_id == sub_id)
+                .first()
+            )
+            assert sub_row.storage_backend == "s3"
+            assert ver_row.storage_backend == "s3"
+            ver_id = ver_row.id
+
+        sub_dl = client.get(
+            f"/api/assignments/{assignment_id}/submissions/{sub_id}/download",
+            headers=student_headers,
+        )
+        assert sub_dl.status_code == 200
+        assert sub_dl.content.startswith(b"%PDF-")
+
+        ver_dl = client.get(f"/api/submissions/versions/{ver_id}/download", headers=student_headers)
+        assert ver_dl.status_code == 200
+        assert ver_dl.content == sub_dl.content

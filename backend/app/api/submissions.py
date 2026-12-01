@@ -429,6 +429,7 @@ async def upload_multi_photo_submission(
             existing.file_path = lease.final_target_path
             existing.file_name = display_filename
             existing.file_size = lease.file_size
+            existing.storage_backend = lease.storage_backend
             existing.notes = str(notes).strip() if notes else None
             existing.submitted_at = now
             existing.is_late = is_late
@@ -448,6 +449,7 @@ async def upload_multi_photo_submission(
                 file_path=lease.final_target_path,
                 file_name=display_filename,
                 file_size=lease.file_size,
+                storage_backend=lease.storage_backend,
                 file_sha256=file_sha256,
                 notes=str(notes).strip() if notes else None,
                 submitted_at=now,
@@ -476,6 +478,7 @@ async def upload_multi_photo_submission(
                 file_path=lease.final_target_path,
                 file_name=display_filename,
                 file_size=lease.file_size,
+                storage_backend=lease.storage_backend,
                 notes=str(notes).strip() if notes else None,
                 submitted_at=now,
                 is_late=is_late,
@@ -494,6 +497,7 @@ async def upload_multi_photo_submission(
                 file_path=lease.final_target_path,
                 file_name=display_filename,
                 file_size=lease.file_size,
+                storage_backend=lease.storage_backend,
                 file_sha256=file_sha256,
                 notes=str(notes).strip() if notes else None,
                 submitted_at=now,
