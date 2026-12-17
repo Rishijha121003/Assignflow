@@ -11,6 +11,7 @@ from app.db.session import get_db
 from app.models.semester import Semester
 from app.models.classroom import Class, ClassEnrollment, Subject, generate_join_code
 from app.models.assignment import Assignment
+from app.models.institution import ClassSubjectTeacher
 from app.models.submission import Submission
 from app.models.user import User
 from app.schemas.semester import (
@@ -142,6 +143,7 @@ def serialize_semester(sem: Semester, db: Session) -> SemesterResponse:
         program=sem.program or "B.Tech CSE",
         teacher_id=sem.teacher_id,
         teacher_name=teacher_name,
+        academic_unit_id=sem.academic_unit_id,
         subject_count=subject_count,
         student_count=student_count,
         assignment_count=assignment_count,
@@ -221,11 +223,27 @@ def list_semesters(
     - Student: returns semesters for classes the student is enrolled in.
     """
     if current_user.role == "teacher":
-        query = db.query(Semester).filter(Semester.teacher_id == current_user.id)
+        cst_sem_ids = [
+            row[0]
+            for row in db.query(Class.semester_id)
+            .join(ClassSubjectTeacher, ClassSubjectTeacher.class_id == Class.id)
+            .filter(
+                ClassSubjectTeacher.teacher_id == current_user.id,
+                Class.semester_id.isnot(None),
+            )
+            .distinct()
+            .all()
+        ]
+        if cst_sem_ids:
+            query = db.query(Semester).filter(
+                (Semester.teacher_id == current_user.id) | (Semester.id.in_(cst_sem_ids))
+            )
+        else:
+            query = db.query(Semester).filter(Semester.teacher_id == current_user.id)
         if status_filter:
             query = query.filter(Semester.status == status_filter)
         semesters = query.order_by(Semester.start_date.desc(), Semester.id.desc()).all()
-    else:
+    elif current_user.role == "student":
         # Student enrolled classes -> semesters
         enrolled_class_ids = [
             row[0]
@@ -250,6 +268,11 @@ def list_semesters(
         if status_filter:
             query = query.filter(Semester.status == status_filter)
         semesters = query.order_by(Semester.start_date.desc(), Semester.id.desc()).all()
+    else:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied.",
+        )
 
     return [serialize_semester(s, db) for s in semesters]
 
@@ -273,12 +296,22 @@ def get_semester(
         )
 
     if current_user.role == "teacher":
-        if sem.teacher_id != current_user.id:
+        has_cst_in_sem = (
+            db.query(ClassSubjectTeacher.id)
+            .join(Class, Class.id == ClassSubjectTeacher.class_id)
+            .filter(
+                Class.semester_id == id,
+                ClassSubjectTeacher.teacher_id == current_user.id,
+            )
+            .first()
+            is not None
+        )
+        if sem.teacher_id != current_user.id and not has_cst_in_sem:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Access denied: You do not own this semester.",
             )
-    else:
+    elif current_user.role == "student":
         # Verify student enrollment in any class of this semester
         enrolled = (
             db.query(ClassEnrollment)
@@ -291,6 +324,11 @@ def get_semester(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Access denied: You are not enrolled in any class in this semester.",
             )
+    else:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied.",
+        )
 
     return serialize_semester(sem, db)
 
@@ -552,6 +590,11 @@ def get_semester_dashboard(
             .all()
         )
     else:
+        if current_user.role != "student":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Access denied.",
+            )
         # Student enrollment check
         enrolled_class_ids = [
             row[0]
@@ -878,7 +921,7 @@ def get_subject_performance(
     if is_teacher:
         if cls.teacher_id != current_user.id:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied: You do not own this subject.")
-    else:
+    elif current_user.role == "student":
         is_enrolled = (
             db.query(ClassEnrollment)
             .filter(
@@ -892,6 +935,11 @@ def get_subject_performance(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Access denied: You are not enrolled in this subject.",
             )
+    else:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied.",
+        )
 
     # All assignments for this subject
     assignments = db.query(Assignment).filter(Assignment.class_id == subject_id).all()

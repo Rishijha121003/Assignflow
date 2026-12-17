@@ -619,3 +619,119 @@ class TestS3ApiUploadAndDownloadIntegration:
         ver_dl = client.get(f"/api/submissions/versions/{ver_id}/download", headers=student_headers)
         assert ver_dl.status_code == 200
         assert ver_dl.content == sub_dl.content
+
+    @mock_aws
+    def test_s3_resource_content_type_replacement_cleanup_and_outage(
+        self, s3_env, client, db_engine, teacher_headers, student_headers, student_user
+    ):
+        """S3 resources preserve Content-Type, replacement cleans old S3 key, DB rollback cleans S3, and outage returns 503."""
+        from datetime import datetime, timedelta, timezone
+        from unittest.mock import patch
+        from botocore.exceptions import EndpointConnectionError
+        from sqlalchemy import text
+        from sqlalchemy.orm import Session
+        from app.models.submission import Submission
+
+        s3 = boto3.client("s3", region_name="us-east-1")
+        s3.create_bucket(Bucket="test-bucket")
+
+        cls_resp = client.post("/api/classes", json={"name": "S3 Resource & Cleanup Class"}, headers=teacher_headers)
+        assert cls_resp.status_code == 201
+        class_id = cls_resp.json()["id"]
+
+        with db_engine.connect() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO assignflow.class_enrollments (class_id, student_id) "
+                    "VALUES (:cid, :sid) ON CONFLICT DO NOTHING"
+                ),
+                {"cid": class_id, "sid": student_user["id"]},
+            )
+            conn.commit()
+
+        # 1. S3 Resource PDF upload -> accurate Content-Type in S3 head & response
+        res_bytes = b"%PDF-1.4\nResource S3 PDF\n%%EOF"
+        res_up = client.post(
+            f"/api/classes/{class_id}/resources",
+            data={"title": "Syllabus S3", "category": "Notes"},
+            files={"file": ("syllabus.pdf", res_bytes, "application/pdf")},
+            headers=teacher_headers,
+        )
+        assert res_up.status_code == 201
+        res_id = res_up.json()["id"]
+
+        res_dl = client.get(f"/api/resources/{res_id}/download", headers=student_headers)
+        assert res_dl.status_code == 200
+        assert res_dl.content == res_bytes
+        assert res_dl.headers["content-type"].startswith("application/pdf")
+
+        # 2. Old S3 object cleanup after unapproved replacement submission
+        due_date = (datetime.now(timezone.utc) + timedelta(days=5)).isoformat()
+        asgn_resp = client.post(
+            "/api/assignments",
+            json={
+                "title": "S3 Replacement Cleanup",
+                "subject": "S3 Systems",
+                "class_id": class_id,
+                "due_date": due_date,
+                "description": "Replace once",
+                "unit": 1,
+                "resubmission_policy": "until_due",
+            },
+            headers=teacher_headers,
+        )
+        assert asgn_resp.status_code == 201
+        asgn_id = asgn_resp.json()["id"]
+
+        sub1 = client.post(
+            f"/api/assignments/{asgn_id}/submissions",
+            files={"file": ("attempt1.pdf", b"%PDF-1.4\nAttempt1\n%%EOF", "application/pdf")},
+            headers=student_headers,
+        )
+        assert sub1.status_code == 201
+        sub_id = sub1.json()["id"]
+        with Session(db_engine) as db:
+            old_key = db.query(Submission).filter(Submission.id == sub_id).first().file_path
+
+        sub2 = client.post(
+            f"/api/assignments/{asgn_id}/submissions",
+            files={"file": ("attempt2.pdf", b"%PDF-1.4\nAttempt2\n%%EOF", "application/pdf")},
+            headers=student_headers,
+        )
+        assert sub2.status_code == 201
+        with Session(db_engine) as db:
+            new_key = db.query(Submission).filter(Submission.id == sub_id).first().file_path
+        assert new_key != old_key
+        backend = S3StorageBackend()
+        assert not backend.exists(old_key)
+        assert backend.exists(new_key)
+
+        # 3. Failed DB commit during S3 resource creation cleans up orphaned S3 object
+        before_keys = {obj["Key"] for obj in s3.list_objects_v2(Bucket="test-bucket").get("Contents", [])}
+        orig_commit = Session.commit
+        call_count = {"n": 0}
+
+        def failing_commit(self):
+            call_count["n"] += 1
+            raise RuntimeError("simulated DB commit failure")
+
+        with patch.object(Session, "commit", failing_commit):
+            with pytest.raises(RuntimeError):
+                client.post(
+                    f"/api/classes/{class_id}/resources",
+                    data={"title": "Rollback Test", "category": "Notes"},
+                    files={"file": ("rollback.pdf", b"%PDF-1.4\nRollback\n%%EOF", "application/pdf")},
+                    headers=teacher_headers,
+                )
+        after_keys = {obj["Key"] for obj in s3.list_objects_v2(Bucket="test-bucket").get("Contents", [])}
+        assert after_keys == before_keys
+
+        # 4. S3 storage outage returns clean HTTP 503
+        with patch.object(
+            S3StorageBackend,
+            "exists",
+            side_effect=EndpointConnectionError(endpoint_url="https://s3.unavailable.local"),
+        ):
+            outage = client.get(f"/api/resources/{res_id}/download", headers=student_headers)
+        assert outage.status_code == 503
+        assert "unavailable.local" not in outage.json()["detail"]

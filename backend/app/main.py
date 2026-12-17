@@ -20,6 +20,7 @@ from app.api.policies import router as policies_router
 from app.api.resources import router as resources_router
 from app.api.verification import router as verification_router
 from app.api.grading import router as grading_router
+from app.api.institution import router as institution_router
 from app.db.session import SessionLocal
 from app.services.storage_service import cleanup_expired_staging_leases
 
@@ -116,3 +117,4 @@ app.include_router(policies_router, prefix="/api")
 app.include_router(resources_router, prefix="/api")
 app.include_router(verification_router, prefix="/api")
 app.include_router(grading_router, prefix="/api")
+app.include_router(institution_router, prefix="/api")

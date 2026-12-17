@@ -10,6 +10,12 @@ from app.models.notification import Notification, NotificationPreference
 from app.models.finalization import FinalizedResult
 from app.models.policy import ClassPolicy
 from app.models.resource import ClassResource
+from app.models.institution import (
+    Institution,
+    AcademicUnit,
+    AdminUnitScope,
+    ClassSubjectTeacher,
+)
 from app.models.submission_version import (
     SubmissionVersion,
     VerificationEvent,
@@ -36,6 +42,10 @@ __all__ = [
     "FinalizedResult",
     "ClassPolicy",
     "ClassResource",
+    "Institution",
+    "AcademicUnit",
+    "AdminUnitScope",
+    "ClassSubjectTeacher",
     "SubmissionVersion",
     "VerificationEvent",
     "Grade",

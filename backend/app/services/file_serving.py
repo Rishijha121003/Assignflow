@@ -8,6 +8,7 @@ import logging
 from pathlib import Path
 from typing import Optional
 
+from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import HTTPException, Response, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
@@ -62,6 +63,12 @@ def serve_file(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="File not found in storage.",
         )
+    except (ClientError, BotoCoreError, OSError):
+        logger.exception("Storage backend unavailable during file lookup.")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Storage service is temporarily unavailable.",
+        )
 
     if not file_exists:
         raise HTTPException(
@@ -71,7 +78,14 @@ def serve_file(
 
     # Get content type from storage if not provided
     if content_type is None:
-        content_type = storage.get_content_type(storage_key)
+        try:
+            content_type = storage.get_content_type(storage_key)
+        except (ClientError, BotoCoreError, OSError):
+            logger.exception("Storage backend unavailable during content-type lookup.")
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Storage service is temporarily unavailable.",
+            )
 
     # Set Content-Disposition header
     safe_filename = filename.replace('"', '\\"')
@@ -171,7 +185,7 @@ def serve_resource_file(
     return serve_file(
         storage_key=resource.file_path,
         filename=resource.file_name,
-        content_type="application/octet-stream",
+        content_type=None,
         content_disposition=content_disposition,
         storage_backend=getattr(resource, "storage_backend", None),
     )

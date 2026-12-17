@@ -30,10 +30,19 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.core.auth import get_current_user, require_teacher, require_student
+from app.core.auth import (
+    get_current_user,
+    get_teacher_accessible_assignment_ids,
+    is_institutional_class,
+    require_teacher,
+    require_student,
+    resolve_authoritative_assignment_teacher_id,
+    verify_teacher_can_manage_class_subject,
+)
 from app.db.session import get_db
 from app.models.assignment import Assignment
 from app.models.classroom import Class, ClassEnrollment, Subject
+from app.models.institution import ClassSubjectTeacher
 from app.models.semester import Semester
 from app.models.user import User
 from app.models.submission import Submission
@@ -135,10 +144,11 @@ def validate_and_save_pdf(file: UploadFile) -> tuple[str, str, int, str]:
     # Write file to storage backend
     try:
         storage.write_staging(key, contents, content_type="application/pdf")
-    except Exception as exc:
+    except Exception:
+        logger.exception("Failed to store assignment PDF")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to store file: {str(exc)}",
+            detail="Failed to store assignment file.",
         )
 
     # Verify the write (HEAD check)
@@ -146,13 +156,17 @@ def validate_and_save_pdf(file: UploadFile) -> tuple[str, str, int, str]:
         head = storage.head(key)
         if head.get("size", 0) != file_size:
             raise RuntimeError(f"Staged object size mismatch: expected {file_size}, got {head.get('size')}")
-    except Exception as e:
+    except Exception:
+        logger.exception("Staged assignment PDF verification failed for key %s", key)
         # Clean up on verification failure
         try:
             storage.delete(key)
         except Exception:
             pass
-        raise RuntimeError(f"Staged object verification failed: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to verify stored assignment file.",
+        )
 
     return stored_path, clean_display_name, file_size, storage_backend
 
@@ -181,12 +195,60 @@ def verify_teacher_class_ownership(class_id: Optional[int], teacher_id: int, db:
     return target_class.id
 
 
+def _ensure_legacy_class_access_before_subject_lookup(
+    db: Session, target_class: Class, teacher_id: int
+) -> None:
+    """
+    Fail-closed pre-check for legacy 1.0 classes before subject lookup/auto-creation,
+    preserving the exact legacy 403 error while still allowing CST co-teachers.
+    """
+    if not is_institutional_class(target_class) and target_class.teacher_id != teacher_id:
+        has_any_cst = (
+            db.query(ClassSubjectTeacher.id)
+            .filter(
+                ClassSubjectTeacher.class_id == target_class.id,
+                ClassSubjectTeacher.teacher_id == teacher_id,
+            )
+            .first()
+            is not None
+        )
+        if not has_any_cst:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="You can only publish assignments to classes you own.",
+            )
+
+
 def verify_teacher_assignment_ownership(assignment: Optional[Assignment], teacher_id: int) -> None:
     """
-    Verifies that the teacher either created the assignment or is the teacher of its class.
+    Verifies that the teacher is assigned to the assignment's (class, subject) pair when
+    institutional subject ownership applies, or otherwise created / owns the legacy class.
     Fails closed (HTTP 403 Forbidden) if assignment or ownership metadata is missing.
     """
     if assignment is None or teacher_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied: You do not own this assignment.",
+        )
+    if assignment.classroom is not None and is_institutional_class(assignment.classroom):
+        if (
+            assignment.subject_ref is not None
+            and assignment.subject_ref.class_id == assignment.class_id
+            and assignment.subject_ref.teacher_assignment is not None
+            and assignment.subject_ref.teacher_assignment.teacher_id == teacher_id
+        ):
+            return
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied: You do not own this assignment.",
+        )
+    if (
+        assignment.class_id is not None
+        and assignment.subject_ref is not None
+        and assignment.subject_ref.teacher_assignment is not None
+    ):
+        if assignment.subject_ref.teacher_assignment.teacher_id == teacher_id:
+            return
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Access denied: You do not own this assignment.",
@@ -212,7 +274,8 @@ def validate_class_subject_relationship(
     - If target_class_id is None, preserves the standalone assignment workflow (no class association required).
     - If subject_id is provided, validates that the subject exists and its class_id matches target_class_id.
     - If subject_str is provided, validates that it matches an associated subject of target_class_id.
-    - Unrelated generic default subjects (Computer Science, Mathematics, Science, Design, Other)
+    - Institutional classes never auto-create subjects from arbitrary strings.
+    - Legacy generic default subjects (Computer Science, Mathematics, Science, Design, Other)
       are rejected unless genuinely associated with target_class_id.
     - Returns (resolved_subject_name, resolved_subject_id).
     """
@@ -235,6 +298,8 @@ def validate_class_subject_relationship(
             detail=f"Class with ID {target_class_id} not found.",
         )
 
+    institutional = is_institutional_class(target_class)
+
     # 1. If subject_id is provided, validate it belongs to target_class_id
     if subject_id is not None:
         sub = db.query(Subject).filter(Subject.id == subject_id).first()
@@ -253,7 +318,11 @@ def validate_class_subject_relationship(
     if not clean_subject:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="Subject is required and cannot be empty.",
+            detail=(
+                "A valid assigned subject is required for institutional classes."
+                if institutional
+                else "Subject is required and cannot be empty."
+            ),
         )
 
     # 2. Check subjects associated with target_class_id
@@ -267,14 +336,24 @@ def validate_class_subject_relationship(
             return matching_sub.name, matching_sub.id
 
         # Subject name was not found in associated subjects
+        if institutional:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Subject does not exist in this class. Institutional subjects must be configured by an Admin.",
+            )
         if clean_subject.lower() in DEFAULT_GENERIC_SUBJECTS or target_class.semester_id is not None:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail=f"Subject '{clean_subject}' is not associated with class {target_class_id}.",
             )
+    elif institutional:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Subject does not exist in this class. Institutional subjects must be configured by an Admin.",
+        )
 
-    # 3. Class currently has no matching subject in assignflow.subjects (independent class custom subject)
-    # Automatically create the subject association for this class
+    # 3. Legacy class currently has no matching subject in assignflow.subjects
+    # Automatically create the subject association for this independent legacy class
     new_sub = Subject(name=clean_subject, class_id=target_class.id)
     db.add(new_sub)
     db.commit()
@@ -311,9 +390,16 @@ async def create_assignment(
         upload_file = form.get("file")
         class_id_raw = form.get("class_id")
         semester_id_raw = form.get("semester_id")
+        subject_id_raw = form.get("subject_id")
         assignment_type = form.get("assignment_type") or "Assignment"
         max_marks_raw = form.get("max_marks")
         unit_raw = form.get("unit")
+
+        has_subject_id = bool(
+            subject_id_raw is not None
+            and str(subject_id_raw).strip()
+            and str(subject_id_raw).lower() != "null"
+        )
 
         # Field validation
         if not title or not str(title).strip():
@@ -321,7 +407,7 @@ async def create_assignment(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="Title is required and cannot be empty.",
             )
-        if not subject or not str(subject).strip():
+        if (not subject or not str(subject).strip()) and not has_subject_id:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="Subject is required and cannot be empty.",
@@ -374,7 +460,7 @@ async def create_assignment(
                     detail="unit must be a positive integer (e.g. 1, 2, 3).",
                 )
 
-        # Parse & verify class ownership
+        # Parse target class & subject, then verify ownership
         target_class_id = None
         target_class = None
         if class_id_raw is not None and str(class_id_raw).strip() and str(class_id_raw).lower() != "null":
@@ -385,8 +471,33 @@ async def create_assignment(
                     status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                     detail="Invalid class_id format: must be an integer.",
                 )
-            target_class_id = verify_teacher_class_ownership(target_class_id, teacher.id, db)
             target_class = db.query(Class).filter(Class.id == target_class_id).first()
+            if not target_class:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=f"Class with ID {target_class_id} not found.",
+                )
+
+        # Validate class-subject relationship & teacher assignment before touching semester/storage
+        if target_class is not None:
+            _ensure_legacy_class_access_before_subject_lookup(db, target_class, teacher.id)
+
+        subject_id_val = None
+        if has_subject_id:
+            try:
+                subject_id_val = int(subject_id_raw)
+            except ValueError:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail="Invalid subject_id format: must be an integer.",
+                )
+
+        resolved_subject, resolved_subject_id = validate_class_subject_relationship(
+            db, target_class_id, subject, subject_id_val
+        )
+
+        if target_class is not None:
+            verify_teacher_can_manage_class_subject(db, target_class, resolved_subject_id, teacher.id)
 
         target_semester_id = None
         if semester_id_raw is not None and str(semester_id_raw).strip() and str(semester_id_raw).lower() != "null":
@@ -422,32 +533,16 @@ async def create_assignment(
                     status_code=status.HTTP_404_NOT_FOUND,
                     detail=f"Semester with ID {target_semester_id} not found.",
                 )
-            if sem.teacher_id != teacher.id:
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail="You can only publish assignments to semesters you own.",
-                )
             if not target_class_id:
                 raise HTTPException(
                     status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                     detail="Assignments created within a semester must be assigned to a specific subject/class (cannot be General / Unassigned).",
                 )
-
-        # Validate class-subject relationship
-        subject_id_raw = form.get("subject_id")
-        subject_id_val = None
-        if subject_id_raw is not None and str(subject_id_raw).strip() and str(subject_id_raw).lower() != "null":
-            try:
-                subject_id_val = int(subject_id_raw)
-            except ValueError:
+            if not is_institutional_class(target_class) and sem.teacher_id != teacher.id:
                 raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                    detail="Invalid subject_id format: must be an integer.",
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="You can only publish assignments to semesters you own.",
                 )
-
-        resolved_subject, resolved_subject_id = validate_class_subject_relationship(
-            db, target_class_id, subject, subject_id_val
-        )
 
         # Check duplicate unit assessment (Requirement 2: Each unit contains one assessment)
         if target_class_id is not None:
@@ -594,8 +689,9 @@ async def create_assignment(
             db.commit()
             db.refresh(db_assignment)
             return db_assignment
-        except Exception as exc:
+        except Exception:
             db.rollback()
+            logger.exception("Database error while saving assignment")
             if saved_file_path:
                 try:
                     delete_file(saved_file_path, storage_backend=saved_storage_backend)
@@ -603,7 +699,7 @@ async def create_assignment(
                     pass
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"Database error while saving assignment: {str(exc)}",
+                detail="Failed to save assignment due to an internal error.",
             )
 
     elif content_type.startswith("application/json") or not content_type:
@@ -623,8 +719,26 @@ async def create_assignment(
                 detail=str(err),
             )
 
-        target_class_id = verify_teacher_class_ownership(assignment_in.class_id, teacher.id, db)
-        target_class = db.query(Class).filter(Class.id == target_class_id).first() if target_class_id else None
+        target_class_id = assignment_in.class_id
+        target_class = None
+        if target_class_id is not None:
+            target_class = db.query(Class).filter(Class.id == target_class_id).first()
+            if not target_class:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=f"Class with ID {target_class_id} not found.",
+                )
+
+        # Validate class-subject relationship and teacher assignment
+        if target_class is not None:
+            _ensure_legacy_class_access_before_subject_lookup(db, target_class, teacher.id)
+
+        resolved_subject, resolved_subject_id = validate_class_subject_relationship(
+            db, target_class_id, assignment_in.subject, assignment_in.subject_id
+        )
+        if target_class is not None:
+            verify_teacher_can_manage_class_subject(db, target_class, resolved_subject_id, teacher.id)
+
         target_semester_id = assignment_in.semester_id
 
         # Enforce exact class-semester relationship
@@ -651,15 +765,15 @@ async def create_assignment(
                     status_code=status.HTTP_404_NOT_FOUND,
                     detail=f"Semester with ID {target_semester_id} not found.",
                 )
-            if sem.teacher_id != teacher.id:
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail="You can only publish assignments to semesters you own.",
-                )
             if not target_class_id:
                 raise HTTPException(
                     status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                     detail="Assignments created within a semester must be assigned to a specific subject/class (cannot be General / Unassigned).",
+                )
+            if not is_institutional_class(target_class) and sem.teacher_id != teacher.id:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="You can only publish assignments to semesters you own.",
                 )
 
         # Validate future due date if active
@@ -688,18 +802,13 @@ async def create_assignment(
             else None
         )
 
-        # Validate class-subject relationship
-        resolved_subject, resolved_subject_id = validate_class_subject_relationship(
-            db, target_class_id, assignment_in.subject, assignment_in.subject_id
-        )
-
         # Check duplicate unit assessment (Requirement 2: Each unit contains one assessment)
         if target_class_id is not None:
             duplicate_unit = (
                 db.query(Assignment)
                 .filter(
                     Assignment.class_id == target_class_id,
-                    func.lower(Assignment.subject) == assignment_in.subject.strip().lower(),
+                    func.lower(Assignment.subject) == resolved_subject.strip().lower(),
                     Assignment.unit == assignment_in.unit,
                 )
                 .first()
@@ -707,7 +816,7 @@ async def create_assignment(
             if duplicate_unit:
                 raise HTTPException(
                     status_code=status.HTTP_409_CONFLICT,
-                    detail=f"An assessment already exists for Unit {assignment_in.unit} in '{assignment_in.subject}' for this class. Each unit contains only one assessment.",
+                    detail=f"An assessment already exists for Unit {assignment_in.unit} in '{resolved_subject}' for this class. Each unit contains only one assessment.",
                 )
 
         db_assignment = Assignment(
@@ -755,28 +864,41 @@ def list_assignments(
     - Students: view assignments ONLY for classes they have joined, optionally filtered by class_id, semester_id, subject, unit.
     """
     if current_user.role == "teacher":
-        query = db.query(Assignment)
+        accessible_ids = get_teacher_accessible_assignment_ids(
+            db, current_user.id, include_unassigned_legacy=True
+        )
+        query = db.query(Assignment).filter(Assignment.id.in_(accessible_ids)) if accessible_ids else db.query(Assignment).filter(False)
         if class_id is not None:
             target_class = db.query(Class).filter(Class.id == class_id).first()
-            if not target_class or target_class.teacher_id != current_user.id:
+            has_cst_in_class = (
+                db.query(ClassSubjectTeacher)
+                .filter(
+                    ClassSubjectTeacher.class_id == class_id,
+                    ClassSubjectTeacher.teacher_id == current_user.id,
+                )
+                .first()
+                is not None
+            )
+            if not target_class or (target_class.teacher_id != current_user.id and not has_cst_in_class):
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail="Access denied: You do not own this class.",
                 )
             query = query.filter(Assignment.class_id == class_id)
-        else:
-            owned_classes = db.query(Class.id).filter(Class.teacher_id == current_user.id).all()
-            owned_class_ids = [c[0] for c in owned_classes]
-            ownership_filter = (Assignment.created_by_id == current_user.id) | (
-                (Assignment.created_by_id.is_(None)) & (Assignment.class_id.is_(None))
-            )
-            if owned_class_ids:
-                ownership_filter = ownership_filter | Assignment.class_id.in_(owned_class_ids)
-            query = query.filter(ownership_filter)
 
         if semester_id is not None:
             sem = db.query(Semester).filter(Semester.id == semester_id).first()
-            if not sem or sem.teacher_id != current_user.id:
+            has_cst_in_sem = (
+                db.query(ClassSubjectTeacher.id)
+                .join(Class, Class.id == ClassSubjectTeacher.class_id)
+                .filter(
+                    Class.semester_id == semester_id,
+                    ClassSubjectTeacher.teacher_id == current_user.id,
+                )
+                .first()
+                is not None
+            )
+            if not sem or (sem.teacher_id != current_user.id and not has_cst_in_sem):
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail="Access denied: You do not own this semester.",
@@ -789,7 +911,7 @@ def list_assignments(
             query = query.filter(Assignment.unit == unit)
         return query.order_by(Assignment.id.desc()).all()
 
-    else:
+    elif current_user.role == "student":
         # Student access: strictly scoped to joined classes
         enrolled_class_ids = [
             row[0]
@@ -816,6 +938,12 @@ def list_assignments(
 
         return query.order_by(Assignment.id.desc()).all()
 
+    else:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied.",
+        )
+
 
 @router.get("/structure/units", summary="Get assessment organization by class, subject, and unit")
 def get_assessment_structure(
@@ -829,24 +957,30 @@ def get_assessment_structure(
     Enforces role-based class scoping for teachers and enrolled students.
     """
     if current_user.role == "teacher":
-        query = db.query(Assignment)
+        accessible_ids = get_teacher_accessible_assignment_ids(
+            db, current_user.id, include_unassigned_legacy=False
+        )
+        query = db.query(Assignment).filter(Assignment.id.in_(accessible_ids)) if accessible_ids else db.query(Assignment).filter(False)
         if class_id is not None:
             target_class = db.query(Class).filter(Class.id == class_id).first()
-            if not target_class or target_class.teacher_id != current_user.id:
+            has_cst_in_class = (
+                db.query(ClassSubjectTeacher)
+                .filter(
+                    ClassSubjectTeacher.class_id == class_id,
+                    ClassSubjectTeacher.teacher_id == current_user.id,
+                )
+                .first()
+                is not None
+            )
+            if not target_class or (target_class.teacher_id != current_user.id and not has_cst_in_class):
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail="Access denied: You do not own this class.",
                 )
             query = query.filter(Assignment.class_id == class_id)
-        else:
-            teacher_class_ids = [c.id for c in db.query(Class.id).filter(Class.teacher_id == current_user.id).all()]
-            query = query.filter(
-                (Assignment.created_by_id == current_user.id)
-                | (Assignment.class_id.in_(teacher_class_ids))
-            )
         assignments = query.order_by(Assignment.subject.asc(), Assignment.unit.asc()).all()
 
-    else:
+    elif current_user.role == "student":
         enrolled_class_ids = [
             row[0]
             for row in db.query(ClassEnrollment.class_id)
@@ -868,6 +1002,12 @@ def get_assessment_structure(
 
         query = query.filter(Assignment.status != "draft")
         assignments = query.order_by(Assignment.subject.asc(), Assignment.unit.asc()).all()
+
+    else:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied.",
+        )
 
     # Build hierarchical tree: class_name -> subject -> list of units
     tree = {}
@@ -927,7 +1067,7 @@ def get_assignment(
 
     if current_user.role == "teacher":
         verify_teacher_assignment_ownership(assignment, current_user.id)
-    else:
+    elif current_user.role == "student":
         # Student access verification: drafts are hidden from students
         if assignment.status == "draft":
             raise HTTPException(
@@ -952,6 +1092,11 @@ def get_assignment(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Access denied: You are not enrolled in the class for this assignment.",
             )
+    else:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied.",
+        )
 
     return assignment
 
@@ -976,6 +1121,13 @@ async def update_assignment(
         )
 
     verify_teacher_assignment_ownership(assignment, teacher.id)
+    original_class_id = assignment.class_id
+    original_class = (
+        db.query(Class).filter(Class.id == original_class_id).first()
+        if original_class_id is not None
+        else None
+    )
+    original_subject = assignment.subject
 
     content_type = request.headers.get("content-type", "")
 
@@ -1024,10 +1176,21 @@ async def update_assignment(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail="Cannot change the class of an assignment that already has student submissions.",
                 )
-            if target_cid is not None:
-                assignment.class_id = verify_teacher_class_ownership(target_cid, teacher.id, db)
-            else:
+            if target_cid is None:
+                if is_institutional_class(original_class):
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail="Institutional assignments cannot be detached from their class.",
+                    )
                 assignment.class_id = None
+            else:
+                target_cls_obj = db.query(Class).filter(Class.id == target_cid).first()
+                if not target_cls_obj:
+                    raise HTTPException(
+                        status_code=status.HTTP_404_NOT_FOUND,
+                        detail=f"Class with ID {target_cid} not found.",
+                    )
+                assignment.class_id = target_cls_obj.id
 
         max_marks_raw = form.get("max_marks")
         if max_marks_raw is not None and str(max_marks_raw).strip():
@@ -1129,6 +1292,12 @@ async def update_assignment(
             else:
                 assignment.override_resubmission_policy = str(override_resub).strip()
 
+        final_target_class = (
+            db.query(Class).filter(Class.id == assignment.class_id).first()
+            if assignment.class_id is not None
+            else None
+        )
+
         semester_id_raw = form.get("semester_id")
         if semester_id_raw is not None:
             if not str(semester_id_raw).strip() or str(semester_id_raw).lower() == "null":
@@ -1147,14 +1316,14 @@ async def update_assignment(
                         status_code=status.HTTP_404_NOT_FOUND,
                         detail=f"Semester with ID {target_semester_id} not found.",
                     )
-                if sem.teacher_id != teacher.id:
+                if not is_institutional_class(final_target_class) and sem.teacher_id != teacher.id:
                     raise HTTPException(
                         status_code=status.HTTP_403_FORBIDDEN,
                         detail="You can only publish assignments to semesters you own.",
                     )
                 assignment.semester_id = target_semester_id
         if assignment.class_id:
-            target_class = db.query(Class).filter(Class.id == assignment.class_id).first()
+            target_class = final_target_class
             if target_class:
                 if target_class.semester_id is None:
                     if assignment.semester_id is not None:
@@ -1178,7 +1347,10 @@ async def update_assignment(
                     detail="Assignments created within a semester must be assigned to a specific subject/class (cannot be General / Unassigned).",
                 )
 
-        # Validate class-subject relationship
+        # Validate class-subject relationship & target CST authorization
+        if final_target_class is not None:
+            _ensure_legacy_class_access_before_subject_lookup(db, final_target_class, teacher.id)
+
         subject_id_raw = form.get("subject_id")
         subject_id_val = None
         if subject_id_raw is not None and str(subject_id_raw).strip() and str(subject_id_raw).lower() != "null":
@@ -1189,12 +1361,19 @@ async def update_assignment(
                     status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                     detail="Invalid subject_id format: must be an integer.",
                 )
+        elif (
+            (subject is not None and str(subject).strip() and str(subject).strip().lower() != (original_subject or "").strip().lower())
+            or assignment.class_id != original_class_id
+        ):
+            subject_id_val = None
         else:
             subject_id_val = assignment.subject_id
 
         resolved_subject, resolved_subject_id = validate_class_subject_relationship(
             db, assignment.class_id, assignment.subject, subject_id_val
         )
+        if final_target_class is not None:
+            verify_teacher_can_manage_class_subject(db, final_target_class, resolved_subject_id, teacher.id)
         if sub_count > 0 and resolved_subject_id != assignment.subject_id:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -1287,8 +1466,9 @@ async def update_assignment(
                     pass
 
             return assignment
-        except Exception as exc:
+        except Exception:
             db.rollback()
+            logger.exception("Database error while updating assignment %s", id)
             if new_file_path:
                 try:
                     delete_file(new_file_path, storage_backend=new_storage_backend)
@@ -1296,7 +1476,7 @@ async def update_assignment(
                     pass
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"Database error while updating assignment: {str(exc)}",
+                detail="Failed to update assignment due to an internal error.",
             )
 
     else:
@@ -1319,8 +1499,24 @@ async def update_assignment(
         update_data = assignment_in.model_dump(exclude_unset=True)
         if "class_id" in update_data:
             target_class_id = update_data["class_id"]
-            if target_class_id is not None:
-                verify_teacher_class_ownership(target_class_id, teacher.id, db)
+            if target_class_id is None:
+                if is_institutional_class(original_class):
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail="Institutional assignments cannot be detached from their class.",
+                    )
+            else:
+                target_cls_obj = db.query(Class).filter(Class.id == target_class_id).first()
+                if not target_cls_obj:
+                    raise HTTPException(
+                        status_code=status.HTTP_404_NOT_FOUND,
+                        detail=f"Class with ID {target_class_id} not found.",
+                    )
+
+        # Check final class_id and semester_id consistency
+        final_class_id = update_data.get("class_id", assignment.class_id)
+        final_sem_id = update_data.get("semester_id", assignment.semester_id)
+        cls = db.query(Class).filter(Class.id == final_class_id).first() if final_class_id else None
 
         if "semester_id" in update_data:
             target_sem_id = update_data["semester_id"]
@@ -1331,34 +1527,29 @@ async def update_assignment(
                         status_code=status.HTTP_404_NOT_FOUND,
                         detail=f"Semester with ID {target_sem_id} not found.",
                     )
-                if sem.teacher_id != teacher.id:
+                if not is_institutional_class(cls) and sem.teacher_id != teacher.id:
                     raise HTTPException(
                         status_code=status.HTTP_403_FORBIDDEN,
                         detail="You can only publish assignments to semesters you own.",
                     )
 
-        # Check final class_id and semester_id consistency
-        final_class_id = update_data.get("class_id", assignment.class_id)
-        final_sem_id = update_data.get("semester_id", assignment.semester_id)
-        if final_class_id:
-            cls = db.query(Class).filter(Class.id == final_class_id).first()
-            if cls:
-                if cls.semester_id is None:
-                    if final_sem_id is not None:
-                        raise HTTPException(
-                            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                            detail=f"Class {cls.id} is an independent class and does not belong to any semester.",
-                        )
-                    final_sem_id = None
-                    update_data["semester_id"] = None
-                else:
-                    if final_sem_id is not None and final_sem_id != cls.semester_id:
-                        raise HTTPException(
-                            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                            detail=f"Class {cls.id} belongs to semester {cls.semester_id}, not semester {final_sem_id}.",
-                        )
-                    final_sem_id = cls.semester_id
-                    update_data["semester_id"] = final_sem_id
+        if cls:
+            if cls.semester_id is None:
+                if final_sem_id is not None:
+                    raise HTTPException(
+                        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                        detail=f"Class {cls.id} is an independent class and does not belong to any semester.",
+                    )
+                final_sem_id = None
+                update_data["semester_id"] = None
+            else:
+                if final_sem_id is not None and final_sem_id != cls.semester_id:
+                    raise HTTPException(
+                        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                        detail=f"Class {cls.id} belongs to semester {cls.semester_id}, not semester {final_sem_id}.",
+                    )
+                final_sem_id = cls.semester_id
+                update_data["semester_id"] = final_sem_id
 
         if final_sem_id is not None:
             if not final_class_id:
@@ -1380,13 +1571,26 @@ async def update_assignment(
                     detail="Cannot change the subject of an assignment that already has student submissions.",
                 )
 
-        # Validate class-subject relationship
+        # Validate class-subject relationship & target CST authorization
+        if cls is not None:
+            _ensure_legacy_class_access_before_subject_lookup(db, cls, teacher.id)
+
         final_subject = update_data.get("subject", assignment.subject)
-        final_subject_id = update_data.get("subject_id", assignment.subject_id)
+        if "subject_id" in update_data:
+            final_subject_id = update_data["subject_id"]
+        elif (
+            ("subject" in update_data and (update_data["subject"] or "").strip().lower() != (assignment.subject or "").strip().lower())
+            or ("class_id" in update_data and update_data["class_id"] != assignment.class_id)
+        ):
+            final_subject_id = None
+        else:
+            final_subject_id = assignment.subject_id
 
         resolved_subject, resolved_subject_id = validate_class_subject_relationship(
             db, final_class_id, final_subject, final_subject_id
         )
+        if cls is not None:
+            verify_teacher_can_manage_class_subject(db, cls, resolved_subject_id, teacher.id)
         if sub_count > 0 and resolved_subject_id != assignment.subject_id:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -1870,6 +2074,16 @@ async def submit_assignment_work(
                 notif_type="submission_received",
                 link="/#assignments",
             )
+            target_teacher_id = resolve_authoritative_assignment_teacher_id(db, assignment)
+            if target_teacher_id is not None:
+                create_notification(
+                    db=db,
+                    user_id=target_teacher_id,
+                    title="Resubmission Received",
+                    message=f"{student.full_name} resubmitted '{assignment.title}' (Attempt #{existing.attempt_number}).",
+                    notif_type="submission_received",
+                    link="/#assignments",
+                )
             return serialize_submission(existing)
         else:
             submission = Submission(
@@ -1927,6 +2141,16 @@ async def submit_assignment_work(
                 notif_type="submission_received",
                 link="/#assignments",
             )
+            target_teacher_id = resolve_authoritative_assignment_teacher_id(db, assignment)
+            if target_teacher_id is not None:
+                create_notification(
+                    db=db,
+                    user_id=target_teacher_id,
+                    title="New Submission Received",
+                    message=f"{student.full_name} submitted '{assignment.title}'.",
+                    notif_type="submission_received",
+                    link="/#assignments",
+                )
             return serialize_submission(submission)
     except IntegrityError:
         db.rollback()
@@ -2177,9 +2401,10 @@ def preview_submission_file(
             conversion_result = mammoth.convert_to_html(io.BytesIO(docx_bytes))
             raw_html = conversion_result.value
         except Exception as exc:
+            logger.warning("Failed to convert DOCX submission %s for preview: %s", submission.id, exc)
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail=f"Unable to preview document: The DOCX file is corrupted, encrypted, or invalid. ({str(exc)})",
+                detail="Unable to preview document: The DOCX file is corrupted, encrypted, or invalid.",
             )
 
         sanitized_body = sanitize_docx_html(raw_html)
@@ -2688,11 +2913,12 @@ def release_assignment_grades(
             released_count=count,
             message=f"Successfully released grades for {count} student{'s' if count != 1 else ''}."
         )
-    except Exception as exc:
+    except Exception:
         db.rollback()
+        logger.exception("Database transaction error while releasing grades for assignment %s", id)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Database transaction error while releasing grades: {str(exc)}",
+            detail="Failed to release grades due to an internal error.",
         )
 
 

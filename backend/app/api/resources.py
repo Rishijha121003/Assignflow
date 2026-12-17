@@ -19,10 +19,16 @@ from fastapi import (
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
-from app.core.auth import get_current_user, require_teacher
+from app.core.auth import (
+    get_current_user,
+    is_institutional_class,
+    require_teacher,
+    verify_teacher_can_manage_class_subject,
+)
 from app.core.config import settings
 from app.db.session import get_db
-from app.models.classroom import Class, ClassEnrollment
+from app.models.classroom import Class, ClassEnrollment, Subject
+from app.models.institution import ClassSubjectTeacher
 from app.models.resource import ClassResource
 from app.models.user import User
 from app.schemas.resource import (
@@ -198,6 +204,53 @@ def serialize_resource(r: ClassResource) -> ClassResourceResponse:
     )
 
 
+def _teacher_cst_subject_ids_in_class(db: Session, class_id: int, teacher_id: int) -> set[int]:
+    return {
+        row[0]
+        for row in db.query(ClassSubjectTeacher.subject_id)
+        .filter(
+            ClassSubjectTeacher.class_id == class_id,
+            ClassSubjectTeacher.teacher_id == teacher_id,
+        )
+        .all()
+    }
+
+
+def _validate_resource_subject_and_teacher_auth(
+    db: Session,
+    cls: Class,
+    subject_id: Optional[int],
+    teacher: User,
+) -> Optional[int]:
+    institutional = is_institutional_class(cls)
+    if institutional and subject_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="subject_id is required for institutional class resources.",
+        )
+
+    if subject_id is not None:
+        subj = (
+            db.query(Subject)
+            .filter(Subject.id == subject_id, Subject.class_id == cls.id)
+            .first()
+        )
+        if not subj:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Subject does not belong to this class.",
+            )
+        verify_teacher_can_manage_class_subject(db, cls, subj.id, teacher.id)
+        return subj.id
+
+    if cls.teacher_id != teacher.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only class teacher can add resources.",
+        )
+    return None
+
+
 @router.get(
     "/classes/{class_id}/resources",
     response_model=List[ClassResourceResponse],
@@ -217,11 +270,41 @@ def list_class_resources(
             detail=f"Class with ID {class_id} not found.",
         )
 
-    # Check access: teacher of class or enrolled student
+    query = db.query(ClassResource).filter(ClassResource.class_id == class_id)
+
+    # Check access: teacher (CST-scoped / legacy owner) or enrolled student
     if current_user.role == "teacher":
-        if cls.teacher_id != current_user.id:
+        assigned_sids = _teacher_cst_subject_ids_in_class(db, class_id, current_user.id)
+        if is_institutional_class(cls):
+            if not assigned_sids:
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied.")
+            if subject_id is not None and subject_id not in assigned_sids:
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied.")
+            query = query.filter(ClassResource.subject_id.in_(assigned_sids))
+        elif cls.teacher_id == current_user.id:
+            other_sids = {
+                row[0]
+                for row in db.query(ClassSubjectTeacher.subject_id)
+                .filter(
+                    ClassSubjectTeacher.class_id == class_id,
+                    ClassSubjectTeacher.teacher_id != current_user.id,
+                )
+                .all()
+            }
+            if subject_id is not None and subject_id in other_sids:
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied.")
+            if other_sids:
+                query = query.filter(
+                    (ClassResource.subject_id.is_(None))
+                    | (~ClassResource.subject_id.in_(other_sids))
+                )
+        elif assigned_sids:
+            if subject_id is not None and subject_id not in assigned_sids:
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied.")
+            query = query.filter(ClassResource.subject_id.in_(assigned_sids))
+        else:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied.")
-    else:
+    elif current_user.role == "student":
         is_enrolled = (
             db.query(ClassEnrollment)
             .filter(ClassEnrollment.class_id == class_id, ClassEnrollment.student_id == current_user.id)
@@ -229,9 +312,10 @@ def list_class_resources(
         )
         if not is_enrolled:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You are not enrolled in this class.")
+    else:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied.")
 
-    query = db.query(ClassResource).filter(ClassResource.class_id == class_id)
-    if subject_id:
+    if subject_id is not None:
         query = query.filter(ClassResource.subject_id == subject_id)
     if category:
         query = query.filter(ClassResource.category == category)
@@ -256,7 +340,14 @@ async def create_class_resource(
     if not cls:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Class with ID {class_id} not found.")
 
-    if cls.teacher_id != teacher.id:
+    assigned_sids = _teacher_cst_subject_ids_in_class(db, class_id, teacher.id)
+    if is_institutional_class(cls):
+        if not assigned_sids:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only assigned subject teachers can add resources.",
+            )
+    elif cls.teacher_id != teacher.id and not assigned_sids:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only class teacher can add resources.")
 
     content_type = request.headers.get("content-type", "")
@@ -272,12 +363,17 @@ async def create_class_resource(
         category = form.get("category") or "General"
         subject_id_raw = form.get("subject_id")
         try:
-            subject_id = int(subject_id_raw) if subject_id_raw else None
+            subject_id = (
+                int(subject_id_raw)
+                if subject_id_raw is not None and str(subject_id_raw).strip() and str(subject_id_raw).lower() != "null"
+                else None
+            )
         except (TypeError, ValueError):
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail="subject_id must be an integer.",
             )
+        subject_id = _validate_resource_subject_and_teacher_auth(db, cls, subject_id, teacher)
         external_url = form.get("external_url")
         upload_file = form.get("file")
 
@@ -290,7 +386,15 @@ async def create_class_resource(
         title = payload.get("title")
         description = payload.get("description")
         category = payload.get("category", "General")
-        subject_id = payload.get("subject_id")
+        raw_sid = payload.get("subject_id")
+        try:
+            subject_id = int(raw_sid) if raw_sid is not None else None
+        except (TypeError, ValueError):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="subject_id must be an integer.",
+            )
+        subject_id = _validate_resource_subject_and_teacher_auth(db, cls, subject_id, teacher)
         external_url = payload.get("external_url")
 
     # Allow only http(s) external links (blocks javascript: and other unsafe schemes).
@@ -393,7 +497,12 @@ def delete_class_resource(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Resource not found.")
 
     cls = db.query(Class).filter(Class.id == resource.class_id).first()
-    if cls and cls.teacher_id != teacher.id:
+    if not cls:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Class not found.")
+
+    if is_institutional_class(cls) or resource.subject_id is not None:
+        verify_teacher_can_manage_class_subject(db, cls, resource.subject_id, teacher.id)
+    elif cls.teacher_id != teacher.id:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied.")
 
     if resource.file_path:
@@ -425,9 +534,11 @@ def download_class_resource(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Class not found.")
 
     if current_user.role == "teacher":
-        if cls.teacher_id != current_user.id:
+        if is_institutional_class(cls) or resource.subject_id is not None:
+            verify_teacher_can_manage_class_subject(db, cls, resource.subject_id, current_user.id)
+        elif cls.teacher_id != current_user.id:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied.")
-    else:
+    elif current_user.role == "student":
         is_enrolled = (
             db.query(ClassEnrollment)
             .filter(ClassEnrollment.class_id == cls.id, ClassEnrollment.student_id == current_user.id)
@@ -435,6 +546,8 @@ def download_class_resource(
         )
         if not is_enrolled:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You are not enrolled in this class.")
+    else:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied.")
 
     return serve_resource_file(resource, content_disposition="attachment")
 

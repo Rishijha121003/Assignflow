@@ -22,6 +22,7 @@ class Settings(BaseSettings):
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24  # 24 hours
     COOKIE_NAME: str = "access_token"
     COOKIE_SECURE: Optional[bool] = None
+    ALLOW_TEACHER_SELF_REGISTRATION: Optional[bool] = None
 
     # Persistent Storage configuration
     STORAGE_DIR: Optional[Path] = None
@@ -55,6 +56,18 @@ class Settings(BaseSettings):
     @property
     def max_upload_size_bytes(self) -> int:
         return self.MAX_UPLOAD_SIZE_MB * 1024 * 1024
+
+    @property
+    def teacher_self_registration_enabled(self) -> bool:
+        if self.ALLOW_TEACHER_SELF_REGISTRATION is not None:
+            return bool(self.ALLOW_TEACHER_SELF_REGISTRATION)
+        return self.ENVIRONMENT.lower() not in ("production", "staging")
+
+    @property
+    def cookie_secure_effective(self) -> bool:
+        if self.COOKIE_SECURE is not None:
+            return bool(self.COOKIE_SECURE)
+        return not self.DEBUG and self.ENVIRONMENT.lower() != "development"
 
     model_config = SettingsConfigDict(
         env_file=(str(ENV_PATH), ".env"),

@@ -44,8 +44,9 @@ class SemesterResponse(BaseModel):
     end_date: date
     status: str
     program: Optional[str] = "B.Tech CSE"
-    teacher_id: int
+    teacher_id: Optional[int] = None
     teacher_name: Optional[str] = None
+    academic_unit_id: Optional[int] = None
     subject_count: int = 0
     student_count: int = 0
     assignment_count: int = 0

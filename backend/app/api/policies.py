@@ -40,7 +40,7 @@ def get_class_policy(
     # Scope read access: owning teacher, or students enrolled in the class.
     if current_user.role == "teacher":
         require_class_teacher(db, class_id, current_user)
-    else:
+    elif current_user.role == "student":
         is_enrolled = (
             db.query(ClassEnrollment)
             .filter(ClassEnrollment.class_id == class_id, ClassEnrollment.student_id == current_user.id)
@@ -51,6 +51,11 @@ def get_class_policy(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="You are not enrolled in this class.",
             )
+    else:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied.",
+        )
 
     # Read-only: never create a policy row on GET. 404 until a PUT sets one.
     policy = get_policy_row(db, class_id)
@@ -147,7 +152,7 @@ def get_effective_policy_endpoint(
 
     if current_user.role == "teacher":
         require_assignment_teacher(db, assignment, current_user)
-    else:
+    elif current_user.role == "student":
         if not assignment.class_id:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
@@ -166,6 +171,11 @@ def get_effective_policy_endpoint(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="You are not enrolled in this class.",
             )
+    else:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied.",
+        )
 
     return resolve_effective_policy(db, assignment_id=assignment.id)
 

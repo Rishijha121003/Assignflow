@@ -17,8 +17,7 @@ def set_auth_cookie(response: Response, token: str) -> None:
     Protects against XSS token exfiltration while permitting browser authentication.
     """
     max_age_seconds = settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60
-    # In local development without SSL, secure=False allows localhost cookies over HTTP
-    is_secure = not settings.DEBUG and settings.ENVIRONMENT != "development"
+    is_secure = settings.cookie_secure_effective
     response.set_cookie(
         key=settings.COOKIE_NAME,
         value=token,
@@ -44,6 +43,12 @@ def register(
     """
     Creates a new user account with hashed password and returns an auth session.
     """
+    if payload.role == "teacher" and not settings.teacher_self_registration_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Teacher self-registration is disabled in this environment. Contact your institution administrator.",
+        )
+
     email_clean = payload.email.strip().lower()
 
     # Check for existing email in assignflow schema
@@ -142,7 +147,7 @@ def logout(response: Response):
     """
     Clears the authentication cookie and ends the session.
     """
-    is_secure = not settings.DEBUG and settings.ENVIRONMENT != "development"
+    is_secure = settings.cookie_secure_effective
     response.delete_cookie(
         key=settings.COOKIE_NAME,
         path="/",

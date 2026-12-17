@@ -8,7 +8,13 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 
-from app.core.auth import get_current_user, require_assignment_teacher, require_student
+from app.core.auth import (
+    get_current_user,
+    get_teacher_accessible_assignment_ids,
+    require_assignment_teacher,
+    require_student,
+    resolve_authoritative_assignment_teacher_id,
+)
 from app.db.session import get_db
 from app.models.assignment import Assignment
 from app.models.classroom import Class, ClassEnrollment
@@ -21,6 +27,7 @@ from app.schemas.submission import (
     SubmissionVersionResponse,
 )
 from app.services.image_pdf_service import compile_photos_to_pdf, MAX_INPUT_BYTES
+from app.services.notification_service import create_notification
 from app.services.policy_service import evaluate_submission_attempt
 from app.services.storage_service import finalize_staged_upload, stage_file
 from app.services.file_serving import delete_file, serve_submission_version
@@ -44,22 +51,9 @@ def list_user_submissions(
     - Student: all submissions submitted by the student across all assignments.
     """
     if current_user.role == "teacher":
-        teacher_classes = (
-            db.query(Class)
-            .filter(Class.teacher_id == current_user.id)
-            .all()
+        assignment_ids = get_teacher_accessible_assignment_ids(
+            db, current_user.id, include_unassigned_legacy=False
         )
-        teacher_class_ids = [c.id for c in teacher_classes]
-
-        assignments = (
-            db.query(Assignment)
-            .filter(
-                (Assignment.created_by_id == current_user.id)
-                | (Assignment.class_id.in_(teacher_class_ids))
-            )
-            .all()
-        )
-        assignment_ids = [a.id for a in assignments]
         if not assignment_ids:
             return []
 
@@ -562,6 +556,27 @@ async def upload_multi_photo_submission(
             delete_file(old_file_to_delete, storage_backend=old_storage_backend)
         except Exception:
             logger.warning("Failed to remove replaced submission file %s after commit", old_file_to_delete)
+
+    target_teacher_id = resolve_authoritative_assignment_teacher_id(db, assignment)
+    if target_teacher_id is not None:
+        if existing is not None:
+            create_notification(
+                db=db,
+                user_id=target_teacher_id,
+                title="Resubmission Received",
+                message=f"{student.full_name} resubmitted '{assignment.title}' (Attempt #{sub_to_return.attempt_number or 1}).",
+                notif_type="submission_received",
+                link="/#assignments",
+            )
+        else:
+            create_notification(
+                db=db,
+                user_id=target_teacher_id,
+                title="New Submission Received",
+                message=f"{student.full_name} submitted '{assignment.title}'.",
+                notif_type="submission_received",
+                link="/#assignments",
+            )
 
     return SubmissionResponse(
         id=sub_to_return.id,

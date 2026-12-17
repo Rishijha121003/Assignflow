@@ -38,13 +38,20 @@ class Class(Base):
     teacher_id = Column(
         Integer,
         ForeignKey("assignflow.users.id", ondelete="CASCADE"),
-        nullable=False,
+        nullable=True,
         index=True,
     )
 
     semester_id = Column(
         Integer,
         ForeignKey("assignflow.semesters.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+
+    academic_unit_id = Column(
+        Integer,
+        ForeignKey("assignflow.academic_units.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
     )
@@ -60,9 +67,16 @@ class Class(Base):
     # Relationships
     teacher = relationship("User", backref="taught_classes")
     semester = relationship("Semester", back_populates="classes")
+    academic_unit = relationship("AcademicUnit", back_populates="classes")
     assignments = relationship("Assignment", back_populates="classroom", cascade="all, delete-orphan")
     enrollments = relationship("ClassEnrollment", back_populates="classroom", cascade="all, delete-orphan")
     subjects = relationship("Subject", back_populates="classroom", cascade="all, delete-orphan")
+    subject_teachers = relationship(
+        "ClassSubjectTeacher",
+        foreign_keys="[ClassSubjectTeacher.class_id]",
+        back_populates="classroom",
+        cascade="all, delete-orphan",
+    )
     policy = relationship("ClassPolicy", uselist=False, back_populates="classroom", cascade="all, delete-orphan")
     resources = relationship("ClassResource", back_populates="classroom", cascade="all, delete-orphan")
 
@@ -113,6 +127,7 @@ class Subject(Base):
     __tablename__ = "subjects"
     __table_args__ = (
         UniqueConstraint("class_id", "name", name="uq_class_subject_name"),
+        UniqueConstraint("id", "class_id", name="uq_subjects_id_class_id"),
         {"schema": "assignflow"},
     )
 
@@ -134,6 +149,13 @@ class Subject(Base):
 
     # Relationships
     classroom = relationship("Class", back_populates="subjects")
+    teacher_assignment = relationship(
+        "ClassSubjectTeacher",
+        foreign_keys="[ClassSubjectTeacher.subject_id]",
+        back_populates="subject",
+        uselist=False,
+        cascade="all, delete-orphan",
+    )
 
     def __repr__(self) -> str:
         return f"<Subject(id={self.id}, name='{self.name}', class_id={self.class_id})>"
