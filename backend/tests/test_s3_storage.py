@@ -216,27 +216,29 @@ class TestLocalStorageBackend:
     def test_local_serve_file(self, tmp_path, monkeypatch):
         """serve_file() returns FileResponse with expected path and headers on local backend."""
         monkeypatch.setattr(settings, "STORAGE_BACKEND", "local")
+        monkeypatch.setattr(settings, "UPLOAD_DIR", tmp_path)
         target = tmp_path / "sample.pdf"
         target.write_bytes(b"%PDF-1.4\nLocal serve test\n%%EOF")
 
         response = serve_file(str(target), "sample.pdf", content_disposition="inline")
         assert isinstance(response, FileResponse)
-        assert response.path == str(target)
+        assert response.path == str(target.resolve())
         assert response.media_type == "application/pdf"
         assert 'inline; filename="sample.pdf"' in response.headers.get("content-disposition", "")
 
-    def test_per_record_local_fallback_when_global_backend_is_s3(self, tmp_path, s3_env):
+    def test_per_record_local_fallback_when_global_backend_is_s3(self, tmp_path, monkeypatch, s3_env):
         """Legacy local records still serve from disk even when global STORAGE_BACKEND=s3."""
+        monkeypatch.setattr(settings, "UPLOAD_DIR", tmp_path)
         target = tmp_path / "legacy.pdf"
         target.write_bytes(b"%PDF-1.4\nLegacy local\n%%EOF")
 
         resp_explicit = serve_file(str(target), "legacy.pdf", storage_backend="local")
         assert isinstance(resp_explicit, FileResponse)
-        assert resp_explicit.path == str(target)
+        assert resp_explicit.path == str(target.resolve())
 
         resp_legacy_abs = serve_file(str(target), "legacy.pdf", storage_backend=None)
         assert isinstance(resp_legacy_abs, FileResponse)
-        assert resp_legacy_abs.path == str(target)
+        assert resp_legacy_abs.path == str(target.resolve())
 
 
 class TestStorageBackendFactory:

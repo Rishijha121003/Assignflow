@@ -1,6 +1,7 @@
 import csv
 import html
 import io
+import logging
 import os
 import re
 import tempfile
@@ -40,7 +41,9 @@ from app.models.correction import SubmissionHistory
 from app.services.notification_service import create_notification
 from app.services.policy_service import resolve_effective_policy
 from app.services.file_serving import serve_assignment_pdf, serve_submission_file, serve_submission_version, delete_file
-from app.services.storage_backends import get_storage_backend
+from app.services.storage_backends import InvalidStoragePathError, get_storage_backend
+
+logger = logging.getLogger("assignflow.assignments")
 from app.schemas.assignment import (
     AssignmentCreate,
     AssignmentUpdate,
@@ -2168,14 +2171,19 @@ def preview_submission_file(
     elif file_ext == ".docx":
         # For DOCX, we need to stream the content for conversion
         storage = get_storage_backend(getattr(submission, "storage_backend", None))
-        if not storage.exists(submission.file_path):
+        try:
+            if not storage.exists(submission.file_path):
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="File not found in storage.",
+                )
+            # Read the entire file for conversion (DOCX files are small)
+            docx_bytes = storage.read(submission.file_path)
+        except InvalidStoragePathError:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                detail="Submitted file was not found in storage.",
+                detail="File not found in storage.",
             )
-
-        # Read the entire file for conversion (DOCX files are small)
-        docx_bytes = storage.read(submission.file_path)
 
         try:
             conversion_result = mammoth.convert_to_html(io.BytesIO(docx_bytes))
@@ -2849,8 +2857,12 @@ def export_assignment_submissions_zip(
                     continue
 
                 sub_storage = get_storage_backend(getattr(sub, "storage_backend", None))
-                # Check if file exists in storage
-                if not sub_storage.exists(sub.file_path):
+                # Check if file exists in storage; skip invalid or missing paths safely
+                try:
+                    if not sub_storage.exists(sub.file_path):
+                        continue
+                except InvalidStoragePathError:
+                    logger.warning("Skipping invalid storage path during ZIP export for submission %s", sub.id)
                     continue
 
                 # CRITICAL SECURITY: Never include teacher's assignment attachment
@@ -2885,7 +2897,11 @@ def export_assignment_submissions_zip(
                 seen_filenames.add(candidate.lower())
 
                 # Read file from storage and write to zip
-                file_bytes = sub_storage.read(sub.file_path)
+                try:
+                    file_bytes = sub_storage.read(sub.file_path)
+                except InvalidStoragePathError:
+                    logger.warning("Skipping invalid storage path read during ZIP export for submission %s", sub.id)
+                    continue
                 zf.writestr(candidate, file_bytes)
     except Exception:
         if os.path.exists(temp_zip_path):

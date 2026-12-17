@@ -13,7 +13,7 @@ from abc import ABC, abstractmethod
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import BinaryIO, Iterator, Optional, List, Tuple
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 import boto3
 from botocore.config import Config as BotoConfig
@@ -24,6 +24,38 @@ from app.core.config import settings
 from app.models.submission_version import UploadStagingLease
 
 logger = logging.getLogger("assignflow.storage")
+
+
+class InvalidStoragePathError(ValueError):
+    """Raised when a storage key or path fails canonicalization or containment checks."""
+
+
+def _validate_storage_key(key: str) -> None:
+    """
+    Validate storage key syntax before path/key resolution.
+    Rejects non-strings, empty/whitespace keys, null bytes, control chars,
+    backslashes, trailing slashes, dot/parent traversal segments, and
+    URL-encoded traversal/separator sequences.
+    """
+    if not isinstance(key, str) or not key or not key.strip():
+        raise InvalidStoragePathError("Invalid storage path.")
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in key):
+        raise InvalidStoragePathError("Invalid storage path.")
+    if "\\" in key or key.endswith("/"):
+        raise InvalidStoragePathError("Invalid storage path.")
+
+    lower_key = key.lower()
+    if any(token in lower_key for token in ("%2e", "%2f", "%5c", "%00")):
+        raise InvalidStoragePathError("Invalid storage path.")
+
+    decoded = unquote(unquote(key))
+    if "\\" in decoded or "\x00" in decoded:
+        raise InvalidStoragePathError("Invalid storage path.")
+
+    for candidate in (key, decoded):
+        parts = candidate.split("/")
+        if ".." in parts or "." in parts:
+            raise InvalidStoragePathError("Invalid storage path.")
 
 
 class StorageBackend(ABC):
@@ -89,24 +121,71 @@ class LocalStorageBackend(StorageBackend):
         self.assignments_dir = settings.UPLOAD_DIR
         self.resources_dir = settings.RESOURCES_UPLOAD_DIR
 
+    def _allowed_roots(self) -> Tuple[Tuple[Path, Path], ...]:
+        """Return (raw, resolved) directory pairs for all configured storage roots."""
+        dirs = (
+            self.staging_dir,
+            self.submissions_dir,
+            self.assignments_dir,
+            self.resources_dir,
+        )
+        return tuple((Path(d), Path(d).resolve()) for d in dirs)
+
+    @staticmethod
+    def _reject_symlinks_under_root(root: Path, rel_parts: Tuple[str, ...]) -> Path:
+        """Walk each relative component under root and reject any symlink."""
+        current = root
+        for part in rel_parts:
+            current = current / part
+            if current.is_symlink():
+                raise InvalidStoragePathError("Invalid storage path.")
+        return current
+
     def _resolve_path(self, key: str) -> Path:
-        """Resolve a storage key to a local filesystem path.
+        """Resolve and validate a storage key or path strictly within configured roots."""
+        _validate_storage_key(key)
 
-        Handles both prefixed keys (staging/, submissions/, etc.) and absolute paths.
-        """
-        # If key is already an absolute path, use it directly (check BEFORE stripping)
         if os.path.isabs(key):
-            return Path(key).resolve()
+            candidate = Path(key)
+            for raw_root, resolved_root in self._allowed_roots():
+                rel: Optional[Path] = None
+                for base in (resolved_root, raw_root):
+                    try:
+                        rel = candidate.relative_to(base)
+                        break
+                    except ValueError:
+                        continue
+                if rel is not None and rel.parts:
+                    target = self._reject_symlinks_under_root(resolved_root, rel.parts)
+                    resolved = target.resolve()
+                    if resolved.is_relative_to(resolved_root) and resolved != resolved_root:
+                        return resolved
+                    raise InvalidStoragePathError("Invalid storage path.")
+            raise InvalidStoragePathError("Invalid storage path.")
 
-        # Otherwise, strip leading slashes and resolve relative to the appropriate base directory
-        key = key.lstrip("/")
-        base_dir = self._get_dir_for_key(key)
-        # Remove the prefix from the key to get the relative path
-        if key.startswith(("staging/", "submissions/", "assignments/", "resources/")):
-            relative_key = key.split("/", 1)[1]
+        # Relative key: strip leading slashes and resolve inside prefix root
+        clean_key = key.lstrip("/")
+        if not clean_key:
+            raise InvalidStoragePathError("Invalid storage path.")
+        base_dir = self._get_dir_for_key(clean_key).resolve()
+        if clean_key.startswith(("staging/", "submissions/", "assignments/", "resources/")):
+            relative_key = clean_key.split("/", 1)[1]
         else:
-            relative_key = key
-        return (base_dir / relative_key).resolve()
+            relative_key = clean_key
+
+        rel_parts = tuple(p for p in relative_key.split("/") if p)
+        if not rel_parts:
+            raise InvalidStoragePathError("Invalid storage path.")
+
+        target = self._reject_symlinks_under_root(base_dir, rel_parts)
+        resolved = target.resolve()
+        if not resolved.is_relative_to(base_dir) or resolved == base_dir:
+            raise InvalidStoragePathError("Invalid storage path.")
+        return resolved
+
+    def resolve_path(self, key: str) -> Path:
+        """Public validated path resolver for local file serving."""
+        return self._resolve_path(key)
 
     def _get_dir_for_key(self, key: str) -> Path:
         """Determine the base directory for a key based on its prefix."""
@@ -135,10 +214,10 @@ class LocalStorageBackend(StorageBackend):
         if staging_path.exists():
             os.replace(str(staging_path), str(final_path))
         elif not final_path.exists():
-            raise FileNotFoundError(f"Staged file missing at {staging_path} and destination {final_path}")
+            raise FileNotFoundError("Staged file and destination object are missing.")
         elif expected_size is not None and final_path.stat().st_size != expected_size:
             raise RuntimeError(
-                f"Final object size mismatch at {final_path}: expected {expected_size}, got {final_path.stat().st_size}"
+                f"Final object size mismatch: expected {expected_size}, got {final_path.stat().st_size}"
             )
 
     def read(self, key: str) -> bytes:
@@ -157,7 +236,7 @@ class LocalStorageBackend(StorageBackend):
         try:
             path.unlink(missing_ok=True)
         except OSError:
-            logger.warning("Failed to delete local file: %s", path)
+            logger.warning("Failed to delete local storage file.")
 
     def exists(self, key: str) -> bool:
         return self._resolve_path(key).exists()
@@ -179,10 +258,11 @@ class LocalStorageBackend(StorageBackend):
 
         expired = []
         for file_path in staging_path.glob("*"):
-            if file_path.is_file():
-                mtime = datetime.fromtimestamp(file_path.stat().st_mtime, tz=timezone.utc)
-                if mtime < older_than:
-                    expired.append((str(file_path), mtime))
+            if file_path.is_symlink() or not file_path.is_file():
+                continue
+            mtime = datetime.fromtimestamp(file_path.stat().st_mtime, tz=timezone.utc)
+            if mtime < older_than:
+                expired.append((str(file_path), mtime))
         return expired
 
     def generate_presigned_url(self, key: str, expiration: int = 3600) -> str:
@@ -231,8 +311,11 @@ class S3StorageBackend(StorageBackend):
         )
 
     def _normalize_key(self, key: str) -> str:
-        """Ensure key doesn't have leading slash and ensure it has staging/ prefix for staging operations."""
+        """Validate key syntax, strip leading slashes, and ensure staging/ prefix when unprefixed."""
+        _validate_storage_key(key)
         key = key.lstrip("/")
+        if not key:
+            raise InvalidStoragePathError("Invalid storage path.")
         # If the key doesn't have a prefix, assume it's a staging key and add the staging prefix
         if not key.startswith(self.staging_prefix) and not key.startswith(self.submissions_prefix) and not key.startswith(self.assignments_prefix) and not key.startswith(self.resources_prefix):
             return self.staging_prefix + key
