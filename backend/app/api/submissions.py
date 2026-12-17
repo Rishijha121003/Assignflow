@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import FileResponse
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 
@@ -14,12 +15,13 @@ from app.models.classroom import Class, ClassEnrollment
 from app.models.submission import Submission
 from app.models.submission_version import SubmissionVersion
 from app.models.user import User
+from app.models.correction import SubmissionHistory
 from app.schemas.submission import (
     SubmissionResponse,
     SubmissionVersionResponse,
 )
 from app.services.image_pdf_service import compile_photos_to_pdf, MAX_INPUT_BYTES
-from app.services.policy_service import resolve_effective_policy
+from app.services.policy_service import evaluate_submission_attempt
 from app.services.storage_service import finalize_staged_upload, stage_file
 from app.services.file_serving import delete_file, serve_submission_version
 
@@ -294,7 +296,7 @@ async def upload_multi_photo_submission(
             content_length_int = None
         if content_length_int is not None and content_length_int > MAX_PHOTO_CONTENT_LENGTH:
             raise HTTPException(
-                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
                 detail=f"Upload exceeds the maximum allowed size of {int(MAX_INPUT_BYTES / (1024 * 1024))}MB for photo submissions.",
             )
 
@@ -317,14 +319,13 @@ async def upload_multi_photo_submission(
 
     notes = form.get("notes")
 
-    # Collect photos from form
-    photo_files = []
+    # Collect photo UploadFile references before reading bytes into memory
+    photo_uploads = []
     for key, val in form.multi_items():
         if key in ("photos", "photos[]", "photo", "files", "file") and hasattr(val, "filename") and val.filename:
-            raw = await val.read()
-            photo_files.append((val.filename, raw))
+            photo_uploads.append((val.filename, val))
 
-    if not photo_files:
+    if not photo_uploads:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="At least one photo file is required.",
@@ -345,6 +346,21 @@ async def upload_multi_photo_submission(
     if not is_enrolled:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You are not enrolled in this class.")
 
+    existing_pre = (
+        db.query(Submission)
+        .filter(Submission.assignment_id == assignment.id, Submission.student_id == student.id)
+        .first()
+    )
+    # Fail fast on draft/late/resubmission policy violations before reading or compiling photos
+    evaluate_submission_attempt(
+        db=db,
+        assignment=assignment,
+        student_id=student.id,
+        existing=existing_pre,
+    )
+
+    photo_files = [(fname, await fobj.read()) for fname, fobj in photo_uploads]
+
     # Compile photos to PDF
     try:
         pdf_bytes, file_sha256 = compile_photos_to_pdf(photo_files)
@@ -364,57 +380,96 @@ async def upload_multi_photo_submission(
     )
     lease = finalize_staged_upload(db=db, staging_token=lease.staging_token)
 
-    # Resolve policy
-    policy = resolve_effective_policy(db, assignment_id=assignment.id)
-    initial_verif_status = "PENDING" if policy.require_physical_sign else "NOT_REQUIRED"
-
-    due_dt = assignment.due_date
-    if due_dt.tzinfo is None:
-        due_dt = due_dt.replace(tzinfo=timezone.utc)
-    is_late = now > due_dt
-
-    existing = (
-        db.query(Submission)
-        .filter(Submission.assignment_id == assignment.id, Submission.student_id == student.id)
-        .with_for_update()
-        .first()
-    )
+    old_file_to_delete: Optional[str] = None
+    old_storage_backend: Optional[str] = None
 
     try:
+        existing = (
+            db.query(Submission)
+            .filter(Submission.assignment_id == assignment.id, Submission.student_id == student.id)
+            .with_for_update()
+            .first()
+        )
+        decision = evaluate_submission_attempt(
+            db=db,
+            assignment=assignment,
+            student_id=student.id,
+            existing=existing,
+            now=now,
+        )
+        policy = decision.effective_policy
+        initial_verif_status = "PENDING" if policy.require_physical_sign else "NOT_REQUIRED"
+
         if existing:
-            new_attempt = (existing.attempt_number or 1) + 1
+            was_authorized_resubmission = bool(existing.resubmission_allowed)
+            if was_authorized_resubmission:
+                history_entry = SubmissionHistory(
+                    submission_id=existing.id,
+                    assignment_id=existing.assignment_id,
+                    student_id=existing.student_id,
+                    attempt_number=existing.attempt_number or 1,
+                    file_path=existing.file_path,
+                    file_name=existing.file_name,
+                    file_size=existing.file_size,
+                    notes=existing.notes,
+                    submitted_at=existing.submitted_at,
+                    is_late=existing.is_late or False,
+                    grade=existing.grade,
+                    feedback=existing.feedback,
+                    status=existing.status or "submitted",
+                    archived_at=now,
+                )
+                db.add(history_entry)
+                existing.attempt_number = (existing.attempt_number or 1) + 1
+            elif existing.file_path and existing.file_path != lease.final_target_path:
+                old_file_to_delete = existing.file_path
+                old_storage_backend = existing.storage_backend
+
+            max_v = (
+                db.query(func.max(SubmissionVersion.version_number))
+                .filter(SubmissionVersion.submission_id == existing.id)
+                .scalar()
+                or 0
+            )
+            ver_num = max(existing.attempt_number or 1, max_v + 1)
+            existing.attempt_number = ver_num
+
             existing.file_path = lease.final_target_path
             existing.file_name = display_filename
             existing.file_size = lease.file_size
             existing.storage_backend = lease.storage_backend
-            existing.notes = str(notes).strip() if notes else None
+            existing.notes = str(notes).strip() if notes and str(notes).strip() else None
             existing.submitted_at = now
-            existing.is_late = is_late
-            existing.attempt_number = new_attempt
+            existing.is_late = decision.is_late
             existing.submission_status = "SUBMITTED"
             existing.verification_status = initial_verif_status
             existing.grading_status = "UNGRADED"
             existing.published_grade_id = None
             existing.grade = None
             existing.feedback = None
+            existing.graded_at = None
+            existing.released_at = None
             existing.status = "submitted"
+            existing.resubmission_allowed = False
+            existing.resubmission_deadline = None
+            existing.resubmission_note = None
 
             # Create new SubmissionVersion
             version = SubmissionVersion(
                 submission_id=existing.id,
-                version_number=new_attempt,
+                version_number=ver_num,
                 file_path=lease.final_target_path,
                 file_name=display_filename,
                 file_size=lease.file_size,
                 storage_backend=lease.storage_backend,
                 file_sha256=file_sha256,
-                notes=str(notes).strip() if notes else None,
+                notes=existing.notes,
                 submitted_at=now,
-                original_is_late=is_late,
-                original_late_minutes=0,
-                is_late=is_late,
-                late_minutes=0,
-                snapshot_due_date=due_dt,
+                original_is_late=decision.is_late,
+                original_late_minutes=decision.late_minutes,
+                is_late=decision.is_late,
+                late_minutes=decision.late_minutes,
+                snapshot_due_date=decision.effective_deadline,
                 snapshot_require_physical_sign=policy.require_physical_sign,
                 snapshot_block_grading_until_verified=policy.block_grading_until_verified,
                 snapshot_allow_late=policy.allow_late,
@@ -436,9 +491,9 @@ async def upload_multi_photo_submission(
                 file_name=display_filename,
                 file_size=lease.file_size,
                 storage_backend=lease.storage_backend,
-                notes=str(notes).strip() if notes else None,
+                notes=str(notes).strip() if notes and str(notes).strip() else None,
                 submitted_at=now,
-                is_late=is_late,
+                is_late=decision.is_late,
                 attempt_number=1,
                 submission_status="SUBMITTED",
                 verification_status=initial_verif_status,
@@ -456,13 +511,13 @@ async def upload_multi_photo_submission(
                 file_size=lease.file_size,
                 storage_backend=lease.storage_backend,
                 file_sha256=file_sha256,
-                notes=str(notes).strip() if notes else None,
+                notes=submission.notes,
                 submitted_at=now,
-                original_is_late=is_late,
-                original_late_minutes=0,
-                is_late=is_late,
-                late_minutes=0,
-                snapshot_due_date=due_dt,
+                original_is_late=decision.is_late,
+                original_late_minutes=decision.late_minutes,
+                is_late=decision.is_late,
+                late_minutes=decision.late_minutes,
+                snapshot_due_date=decision.effective_deadline,
                 snapshot_require_physical_sign=policy.require_physical_sign,
                 snapshot_block_grading_until_verified=policy.block_grading_until_verified,
                 snapshot_allow_late=policy.allow_late,
@@ -487,6 +542,26 @@ async def upload_multi_photo_submission(
             status_code=status.HTTP_409_CONFLICT,
             detail="This submission was updated concurrently. Please retry your upload.",
         )
+    except HTTPException:
+        db.rollback()
+        try:
+            delete_file(lease.final_target_path, storage_backend=lease.storage_backend)
+        except Exception:
+            logger.warning("Failed to remove staged file %s after policy failure", lease.final_target_path)
+        raise
+    except Exception:
+        db.rollback()
+        try:
+            delete_file(lease.final_target_path, storage_backend=lease.storage_backend)
+        except Exception:
+            logger.warning("Failed to remove staged file %s after unexpected error", lease.final_target_path)
+        raise
+
+    if old_file_to_delete:
+        try:
+            delete_file(old_file_to_delete, storage_backend=old_storage_backend)
+        except Exception:
+            logger.warning("Failed to remove replaced submission file %s after commit", old_file_to_delete)
 
     return SubmissionResponse(
         id=sub_to_return.id,

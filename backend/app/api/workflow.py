@@ -35,8 +35,13 @@ from app.services.notification_service import create_notification
 router = APIRouter(tags=["workflow"])
 
 
-def verify_teacher_assignment_ownership(assignment: Assignment, teacher_id: int, db: Session):
+def verify_teacher_assignment_ownership(assignment: Optional[Assignment], teacher_id: int, db: Session):
     """Verifies that the teacher owns the assignment directly or via class ownership."""
+    if assignment is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not have permission to manage this assignment.",
+        )
     if assignment.created_by_id == teacher_id:
         return
     if assignment.class_id:
@@ -242,10 +247,13 @@ def get_submission_history(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Submission not found")
 
     # Authorize: student must be owner, or teacher must own assignment
-    if current_user.role == "student" and submission.student_id != current_user.id:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+    if current_user.role == "student":
+        if submission.student_id != current_user.id:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
     elif current_user.role == "teacher":
         verify_teacher_assignment_ownership(submission.assignment, current_user.id, db)
+    else:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
 
     history = (
         db.query(SubmissionHistory)
@@ -369,10 +377,13 @@ def get_grade_corrections(
     if not submission:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Submission not found")
 
-    if current_user.role == "student" and submission.student_id != current_user.id:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+    if current_user.role == "student":
+        if submission.student_id != current_user.id:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
     elif current_user.role == "teacher":
         verify_teacher_assignment_ownership(submission.assignment, current_user.id, db)
+    else:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
 
     corrections = (
         db.query(GradeCorrection)

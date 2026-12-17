@@ -58,11 +58,32 @@ def _validate_storage_key(key: str) -> None:
             raise InvalidStoragePathError("Invalid storage path.")
 
 
+CONTENT_TYPE_BY_EXT = {
+    ".pdf": "application/pdf",
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".doc": "application/msword",
+    ".txt": "text/plain",
+    ".zip": "application/zip",
+    ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ".csv": "text/csv",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+}
+
+
+def guess_content_type(filename_or_key: str) -> str:
+    """Resolve MIME Content-Type from file extension."""
+    suffix = Path(filename_or_key).suffix.lower()
+    return CONTENT_TYPE_BY_EXT.get(suffix, "application/octet-stream")
+
+
 class StorageBackend(ABC):
     """Abstract storage backend interface."""
 
     @abstractmethod
-    def write_staging(self, key: str, data: bytes) -> None:
+    def write_staging(self, key: str, data: bytes, content_type: Optional[str] = None) -> None:
         """Write bytes to a staging object."""
         pass
 
@@ -201,7 +222,7 @@ class LocalStorageBackend(StorageBackend):
         # Default to staging for backward compatibility
         return self.staging_dir
 
-    def write_staging(self, key: str, data: bytes) -> None:
+    def write_staging(self, key: str, data: bytes, content_type: Optional[str] = None) -> None:
         path = self._resolve_path(key)
         path.parent.mkdir(parents=True, exist_ok=True)
         with open(path, "wb") as f:
@@ -271,17 +292,7 @@ class LocalStorageBackend(StorageBackend):
 
     def get_content_type(self, key: str) -> str:
         """Guess content type from file extension."""
-        path = Path(key)
-        suffix = path.suffix.lower()
-        if suffix == ".pdf":
-            return "application/pdf"
-        elif suffix in (".docx", ".doc"):
-            return "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-        elif suffix == ".txt":
-            return "text/plain"
-        elif suffix == ".zip":
-            return "application/zip"
-        return "application/octet-stream"
+        return guess_content_type(key)
 
 
 class S3StorageBackend(StorageBackend):
@@ -334,14 +345,15 @@ class S3StorageBackend(StorageBackend):
             return "resources"
         return "unknown"
 
-    def write_staging(self, key: str, data: bytes) -> None:
+    def write_staging(self, key: str, data: bytes, content_type: Optional[str] = None) -> None:
         key = self._normalize_key(key)
+        resolved_content_type = content_type or guess_content_type(key)
 
         self.s3.put_object(
             Bucket=self.bucket,
             Key=key,
             Body=data,
-            ContentType="application/pdf",
+            ContentType=resolved_content_type,
             Metadata={"staged_at": datetime.now(timezone.utc).isoformat()},
         )
 
@@ -350,7 +362,7 @@ class S3StorageBackend(StorageBackend):
         Commit staged object to final location.
 
         Since S3 has no atomic cross-key rename, we:
-        1. If staging_key exists: copy to final_key, verify size, then delete staging_key.
+        1. If staging_key exists: copy to final_key with updated ContentType and preserved staging metadata, verify size, then delete staging_key.
         2. If staging_key is missing (e.g. crash after step 1/delete before DB COMMITTED):
            verify final_key already exists with expected size and staging metadata.
         """
@@ -360,38 +372,59 @@ class S3StorageBackend(StorageBackend):
         if not staging_key.startswith(self.staging_prefix):
             raise ValueError(f"Staging key must start with {self.staging_prefix}")
 
-        if not self.exists(staging_key):
-            # Retry path: only treat as completed if final_key positively verifies
-            try:
-                final_head = self.s3.head_object(Bucket=self.bucket, Key=final_key)
-            except ClientError as e:
-                code = e.response.get("Error", {}).get("Code")
-                status_code = e.response.get("ResponseMetadata", {}).get("HTTPStatusCode")
-                if code in ("404", "NoSuchKey", "NotFound") or status_code == 404:
-                    raise FileNotFoundError(
-                        f"Staged object missing at {staging_key} and destination {final_key}"
-                    ) from e
-                raise
+        staging_metadata: dict = {}
+        staging_content_type: Optional[str] = None
+        try:
+            staging_head = self.s3.head_object(Bucket=self.bucket, Key=staging_key)
+            staging_metadata = dict(staging_head.get("Metadata", {}) or {})
+            staging_content_type = staging_head.get("ContentType")
+        except ClientError as e:
+            code = e.response.get("Error", {}).get("Code")
+            status_code = e.response.get("ResponseMetadata", {}).get("HTTPStatusCode")
+            if code in ("404", "NoSuchKey", "NotFound") or status_code == 404:
+                # Retry path: only treat as completed if final_key positively verifies
+                try:
+                    final_head = self.s3.head_object(Bucket=self.bucket, Key=final_key)
+                except ClientError as final_err:
+                    final_code = final_err.response.get("Error", {}).get("Code")
+                    final_status = final_err.response.get("ResponseMetadata", {}).get("HTTPStatusCode")
+                    if final_code in ("404", "NoSuchKey", "NotFound") or final_status == 404:
+                        raise FileNotFoundError(
+                            f"Staged object missing at {staging_key} and destination {final_key}"
+                        ) from final_err
+                    raise
 
-            actual_size = final_head.get("ContentLength", 0)
-            metadata = final_head.get("Metadata", {}) or {}
-            if expected_size is not None and actual_size != expected_size:
-                raise RuntimeError(
-                    f"Final object size mismatch at {final_key}: expected {expected_size}, got {actual_size}"
-                )
-            if "staged_at" not in metadata:
-                raise RuntimeError(
-                    f"Final object at {final_key} lacks staging metadata; refusing unverified retry completion"
-                )
-            return
+                actual_size = final_head.get("ContentLength", 0)
+                metadata = final_head.get("Metadata", {}) or {}
+                if expected_size is not None and actual_size != expected_size:
+                    raise RuntimeError(
+                        f"Final object size mismatch at {final_key}: expected {expected_size}, got {actual_size}"
+                    )
+                if "staged_at" not in metadata:
+                    raise RuntimeError(
+                        f"Final object at {final_key} lacks staging metadata; refusing unverified retry completion"
+                    )
+                return
+            raise
 
-        # Copy object to final location
+        guessed_final_ct = guess_content_type(final_key)
+        resolved_content_type = (
+            guessed_final_ct
+            if guessed_final_ct != "application/octet-stream"
+            else (staging_content_type or "application/octet-stream")
+        )
+        copy_metadata = dict(staging_metadata)
+        copy_metadata.setdefault("staged_at", datetime.now(timezone.utc).isoformat())
+
+        # Copy object to final location with accurate ContentType and preserved staging metadata
         copy_source = {"Bucket": self.bucket, "Key": staging_key}
         self.s3.copy_object(
             Bucket=self.bucket,
             CopySource=copy_source,
             Key=final_key,
-            MetadataDirective="COPY",
+            MetadataDirective="REPLACE",
+            ContentType=resolved_content_type,
+            Metadata=copy_metadata,
         )
 
         # Verify the copy
@@ -532,14 +565,17 @@ def stage_file(
     staging_token = uuid.uuid4().hex
 
     # Generate storage keys
+    raw_ext = Path(original_filename).suffix.lower() if original_filename else ""
+    safe_ext = raw_ext if (raw_ext.startswith(".") and 2 <= len(raw_ext) <= 10 and raw_ext[1:].isalnum()) else ".pdf"
+    final_filename = f"{uuid.uuid4().hex}{safe_ext}"
+    resolved_content_type = guess_content_type(final_filename)
+
     if settings.STORAGE_BACKEND == "s3":
         temp_key = f"{settings.S3_STAGING_PREFIX.rstrip('/')}/{staging_token}.tmp"
-        final_filename = f"{uuid.uuid4().hex}.pdf"
         final_key = f"{settings.S3_SUBMISSIONS_PREFIX.rstrip('/')}/{final_filename}"
     else:
         # Local backend uses absolute paths
         temp_path = settings.STAGING_UPLOAD_DIR / f"{staging_token}.tmp"
-        final_filename = f"{uuid.uuid4().hex}.pdf"
         final_path = settings.SUBMISSIONS_UPLOAD_DIR / final_filename
         temp_key = str(temp_path)
         final_key = str(final_path)
@@ -548,7 +584,7 @@ def stage_file(
     file_size = len(file_bytes)
 
     # Write spool object
-    storage.write_staging(temp_key, file_bytes)
+    storage.write_staging(temp_key, file_bytes, content_type=resolved_content_type)
 
     # Verify the write (HEAD check)
     try:
@@ -602,8 +638,6 @@ def finalize_staged_upload(
     For S3: copies staging object to final key, verifies, then deletes staging object.
     For local: atomic filesystem rename.
     """
-    storage = get_storage_backend()
-
     lease = db.query(UploadStagingLease).filter(
         UploadStagingLease.staging_token == staging_token
     ).with_for_update().first()
@@ -616,6 +650,8 @@ def finalize_staged_upload(
 
     if lease.status not in ("STAGED", "FINALIZING"):
         raise ValueError(f"Cannot finalize lease with invalid status: {lease.status}")
+
+    storage = get_storage_backend(getattr(lease, "storage_backend", None))
 
     # Mark as FINALIZING in DB
     lease.status = "FINALIZING"
@@ -649,8 +685,6 @@ def cleanup_expired_staging_leases(
     Only purges leases where status == 'STAGED' and lease_expires_at is older than grace period.
     STRICT INVARIANT: NEVER touches or deletes leases in 'FINALIZING' or 'COMMITTED' status.
     """
-    storage = get_storage_backend()
-
     now = datetime.now(timezone.utc)
     cutoff = now - timedelta(hours=grace_hours)
 
@@ -662,7 +696,8 @@ def cleanup_expired_staging_leases(
     cleaned_count = 0
     for lease in expired_leases:
         try:
-            # Delete the staged object
+            # Delete the staged object using the lease's recorded backend
+            storage = get_storage_backend(getattr(lease, "storage_backend", None))
             storage.delete(lease.temp_file_path)
 
             lease.status = "ABORTED"

@@ -1,5 +1,6 @@
 import csv
 import io
+import re
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
@@ -887,7 +888,8 @@ def download_detailed_report_csv(
         writer.writerow(row)
 
     csv_data = output.getvalue()
-    filename = f"class_{class_id}_{subject.lower()}_detailed_report.csv"
+    safe_subject = re.sub(r"[^a-zA-Z0-9_-]+", "_", subject.lower()).strip("_") or "report"
+    filename = f"class_{class_id}_{safe_subject}_detailed_report.csv"
     return Response(
         content=csv_data,
         media_type="text/csv",

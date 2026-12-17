@@ -103,11 +103,18 @@ def isolated_test_environment():
             Base.metadata.drop_all(bind=test_engine)
 
 
+_active_test_client: TestClient | None = None
+
+
 @pytest.fixture(autouse=True)
 def reset_test_tables_between_tests(isolated_test_environment):
-    """Ensures every test function runs against clean non-user tables without leaking state."""
+    """Ensures every test function runs against clean non-user tables and cleared cookies."""
     settings.STORAGE_BACKEND = "local"
+    if _active_test_client is not None:
+        _active_test_client.cookies.clear()
     yield
+    if _active_test_client is not None:
+        _active_test_client.cookies.clear()
     with test_engine.begin() as conn:
         for table in reversed(Base.metadata.sorted_tables):
             if table.name == "users":
@@ -118,8 +125,13 @@ def reset_test_tables_between_tests(isolated_test_environment):
 @pytest.fixture(scope="session")
 def client(isolated_test_environment):
     """Provides a TestClient instance bound to the isolated test database."""
+    global _active_test_client
     with TestClient(app) as test_client:
-        yield test_client
+        _active_test_client = test_client
+        try:
+            yield test_client
+        finally:
+            _active_test_client = None
 
 
 @pytest.fixture(scope="session")

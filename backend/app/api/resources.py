@@ -1,8 +1,11 @@
+import io
 import logging
 import os
+import re
 from pathlib import Path
 from typing import List, Optional
 import uuid
+import zipfile
 from urllib.parse import urlsplit
 
 from fastapi import (
@@ -27,10 +30,151 @@ from app.schemas.resource import (
     ClassResourceResponse,
 )
 from app.services.file_serving import delete_file, serve_resource_file
-from app.services.storage_backends import get_storage_backend
+from app.services.storage_backends import get_storage_backend, guess_content_type
 
 logger = logging.getLogger("assignflow.resources")
 router = APIRouter(prefix="", tags=["resources"])
+
+ALLOWED_RESOURCE_EXTENSIONS = {
+    ".pdf", ".docx", ".doc", ".txt", ".zip", ".pptx", ".xlsx", ".csv", ".png", ".jpg", ".jpeg"
+}
+ALLOWED_RESOURCE_MIMES = {
+    ".pdf": {"application/pdf", "application/x-pdf"},
+    ".docx": {
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "application/zip",
+    },
+    ".doc": {"application/msword", "application/vnd.ms-word"},
+    ".txt": {"text/plain"},
+    ".zip": {"application/zip", "application/x-zip-compressed", "multipart/x-zip"},
+    ".pptx": {
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        "application/zip",
+    },
+    ".xlsx": {
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "application/zip",
+    },
+    ".csv": {"text/csv", "application/csv", "text/plain", "application/vnd.ms-excel"},
+    ".png": {"image/png"},
+    ".jpg": {"image/jpeg"},
+    ".jpeg": {"image/jpeg"},
+}
+GENERIC_UPLOAD_MIMES = {"", "application/octet-stream"}
+RESOURCE_READ_CHUNK_SIZE = 64 * 1024
+MAX_RESOURCE_ZIP_UNCOMPRESSED_BYTES = 100 * 1024 * 1024
+MAX_RESOURCE_ZIP_ENTRIES = 5000
+
+
+async def _validate_and_read_resource_upload(upload_file) -> tuple[str, bytes]:
+    """Validate extension, MIME, bounded size, and file/ZIP signatures for resource uploads."""
+    original_filename = getattr(upload_file, "filename", None) or ""
+    if not original_filename:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Resource filename is missing or invalid.",
+        )
+
+    file_ext = Path(original_filename).suffix.lower()
+    if file_ext not in ALLOWED_RESOURCE_EXTENSIONS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Unsupported resource file type '{file_ext}'.",
+        )
+
+    raw_mime = (getattr(upload_file, "content_type", None) or "").split(";")[0].strip().lower()
+    allowed_mimes = ALLOWED_RESOURCE_MIMES[file_ext]
+    if raw_mime not in allowed_mimes and raw_mime not in GENERIC_UPLOAD_MIMES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Invalid MIME type '{raw_mime}' for '{file_ext}' resource upload.",
+        )
+
+    chunks: List[bytes] = []
+    total_size = 0
+    max_bytes = settings.max_upload_size_bytes
+    while True:
+        chunk = await upload_file.read(min(RESOURCE_READ_CHUNK_SIZE, max_bytes - total_size + 1))
+        if not chunk:
+            break
+        total_size += len(chunk)
+        if total_size > max_bytes:
+            raise HTTPException(
+                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                detail=f"Resource file exceeds {settings.MAX_UPLOAD_SIZE_MB}MB limit.",
+            )
+        chunks.append(chunk)
+
+    raw_bytes = b"".join(chunks)
+    if not raw_bytes:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Uploaded resource file is empty.",
+        )
+
+    if file_ext == ".pdf":
+        if not raw_bytes.startswith(b"%PDF-"):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid PDF file signature.")
+    elif file_ext == ".png":
+        if not raw_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid PNG file signature.")
+    elif file_ext in (".jpg", ".jpeg"):
+        if not raw_bytes.startswith(b"\xff\xd8\xff"):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid JPEG file signature.")
+    elif file_ext == ".doc":
+        if not raw_bytes.startswith(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid DOC file signature.")
+    elif file_ext in (".zip", ".docx", ".pptx", ".xlsx"):
+        if not (raw_bytes.startswith(b"PK\x03\x04") or raw_bytes.startswith(b"PK\x05\x06")):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Invalid {file_ext} archive signature.",
+            )
+        try:
+            with zipfile.ZipFile(io.BytesIO(raw_bytes)) as zf:
+                infos = zf.infolist()
+                if len(infos) > MAX_RESOURCE_ZIP_ENTRIES:
+                    raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Archive has too many entries.")
+                total_uncompressed = 0
+                entry_names = set()
+                for info in infos:
+                    entry_name = info.filename.replace("\\", "/")
+                    if entry_name.startswith("/") or ".." in entry_name.split("/") or (len(entry_name) > 1 and entry_name[1] == ":"):
+                        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Unsafe path detected inside archive.")
+                    total_uncompressed += info.file_size
+                    if total_uncompressed > MAX_RESOURCE_ZIP_UNCOMPRESSED_BYTES:
+                        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Archive uncompressed size exceeds limit.")
+                    entry_names.add(entry_name)
+
+                ooxml_root = {".docx": "word/", ".pptx": "ppt/", ".xlsx": "xl/"}.get(file_ext)
+                if ooxml_root:
+                    if "[Content_Types].xml" not in entry_names or not any(name.startswith(ooxml_root) for name in entry_names):
+                        raise HTTPException(
+                            status_code=status.HTTP_400_BAD_REQUEST,
+                            detail=f"Invalid {file_ext} document structure.",
+                        )
+        except HTTPException:
+            raise
+        except (zipfile.BadZipFile, RuntimeError):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Corrupted or invalid {file_ext} archive.",
+            )
+    elif file_ext in (".txt", ".csv"):
+        if b"\x00" in raw_bytes:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Binary content is not allowed in text files.")
+        try:
+            raw_bytes.decode("utf-8")
+        except UnicodeDecodeError:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Text resource must be valid UTF-8.")
+        trimmed = raw_bytes.lstrip().lower()
+        if trimmed.startswith((b"<!doctype html", b"<html", b"<svg", b"<script")) or b"<svg" in trimmed[:512]:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="HTML and SVG markup files are not permitted.")
+
+    clean_display_name = re.sub(r"[^a-zA-Z0-9_.-]", "_", Path(original_filename).name)
+    if not clean_display_name.lower().endswith(file_ext):
+        clean_display_name += file_ext
+    return clean_display_name, raw_bytes
 
 
 def serialize_resource(r: ClassResource) -> ClassResourceResponse:
@@ -138,14 +282,9 @@ async def create_class_resource(
         upload_file = form.get("file")
 
         if upload_file and hasattr(upload_file, "filename") and upload_file.filename:
-            raw_bytes = await upload_file.read()
-            if len(raw_bytes) > settings.max_upload_size_bytes:
-                raise HTTPException(
-                    status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-                    detail=f"Resource file exceeds {settings.MAX_UPLOAD_SIZE_MB}MB limit.",
-                )
-            # Hold the bytes; nothing touches the disk until validation passes.
-            pending_file = (upload_file.filename, raw_bytes)
+            clean_name, raw_bytes = await _validate_and_read_resource_upload(upload_file)
+            # Hold the validated bytes; nothing touches storage until all metadata validation passes.
+            pending_file = (clean_name, raw_bytes)
     else:
         payload = await request.json()
         title = payload.get("title")
@@ -187,16 +326,26 @@ async def create_class_resource(
             settings.RESOURCES_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
             key = str(settings.RESOURCES_UPLOAD_DIR / storage_filename)
         try:
-            storage.write_staging(key, raw_bytes)
+            storage.write_staging(key, raw_bytes, content_type=guess_content_type(key))
             head = storage.head(key)
             if head.get("size", 0) != len(raw_bytes):
                 raise RuntimeError(f"Resource object size mismatch: expected {len(raw_bytes)}, got {head.get('size')}")
-        except Exception:
+        except HTTPException:
             try:
                 storage.delete(key)
             except Exception:
                 pass
             raise
+        except Exception:
+            logger.exception("Failed to store resource file for class %s", class_id)
+            try:
+                storage.delete(key)
+            except Exception:
+                pass
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Failed to store resource file.",
+            )
         file_path = key
         file_name = original_name
         file_size = len(raw_bytes)

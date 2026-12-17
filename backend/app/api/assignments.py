@@ -1,4 +1,5 @@
 import csv
+import hashlib
 import html
 import io
 import logging
@@ -25,6 +26,7 @@ from fastapi.responses import FileResponse
 from starlette.background import BackgroundTask
 from starlette.datastructures import UploadFile
 from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -39,9 +41,10 @@ from app.models.submission_version import SubmissionVersion, Grade, GradeRelease
 from app.models.extension import DeadlineExtension
 from app.models.correction import SubmissionHistory
 from app.services.notification_service import create_notification
-from app.services.policy_service import resolve_effective_policy
+from app.services.policy_service import evaluate_submission_attempt, resolve_effective_policy
 from app.services.file_serving import serve_assignment_pdf, serve_submission_file, serve_submission_version, delete_file
 from app.services.storage_backends import InvalidStoragePathError, get_storage_backend
+from app.services.storage_service import finalize_staged_upload, stage_file
 
 logger = logging.getLogger("assignflow.assignments")
 from app.schemas.assignment import (
@@ -131,7 +134,7 @@ def validate_and_save_pdf(file: UploadFile) -> tuple[str, str, int, str]:
 
     # Write file to storage backend
     try:
-        storage.write_staging(key, contents)
+        storage.write_staging(key, contents, content_type="application/pdf")
     except Exception as exc:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -1525,17 +1528,16 @@ def download_assignment_pdf(
 # ==========================================================================
 
 ALLOWED_SUBMISSION_EXTENSIONS = {".pdf", ".docx", ".doc", ".zip", ".txt"}
+UPLOAD_READ_CHUNK_SIZE = 64 * 1024
 
 
-def validate_and_save_submission_file(file: UploadFile) -> tuple[str, str, int, str]:
+def validate_submission_upload(file: UploadFile) -> tuple[bytes, str, int, str]:
     """
-    Validates that the submitted work file:
-    1. Has a valid filename and supported non-executable extension (PDF, DOCX, DOC, TXT, ZIP).
-    2. Is non-empty.
-    3. Does not exceed settings.max_upload_size_bytes (10MB).
-    4. Passes format checks (e.g. %PDF- for PDF files).
-    Saves to the configured storage backend (local or S3).
-    Returns: (stored_file_key, sanitized_original_filename, file_size_in_bytes, storage_backend)
+    Validates a student submission upload using bounded chunked reads:
+    1. Valid filename and allowed extension (PDF, DOCX, DOC, TXT, ZIP).
+    2. Non-empty and <= settings.max_upload_size_bytes.
+    3. Format checks (%PDF- magic bytes for PDF files).
+    Returns: (file_bytes, sanitized_display_name, file_size, sha256_hex)
     """
     if not file or not file.filename:
         raise HTTPException(
@@ -1555,19 +1557,27 @@ def validate_and_save_submission_file(file: UploadFile) -> tuple[str, str, int, 
     except Exception:
         pass
 
-    contents = file.file.read(settings.max_upload_size_bytes + 1)
-    file_size = len(contents)
+    chunks: List[bytes] = []
+    file_size = 0
+    max_bytes = settings.max_upload_size_bytes
+    while True:
+        chunk = file.file.read(min(UPLOAD_READ_CHUNK_SIZE, max_bytes - file_size + 1))
+        if not chunk:
+            break
+        file_size += len(chunk)
+        if file_size > max_bytes:
+            raise HTTPException(
+                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                detail=f"File size exceeds the maximum allowed limit of {settings.MAX_UPLOAD_SIZE_MB}MB.",
+            )
+        chunks.append(chunk)
+
+    contents = b"".join(chunks)
 
     if file_size == 0:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="The uploaded submission file is empty.",
-        )
-
-    if file_size > settings.max_upload_size_bytes:
-        raise HTTPException(
-            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
-            detail=f"File size exceeds the maximum allowed limit of {settings.MAX_UPLOAD_SIZE_MB}MB.",
         )
 
     # Magic-bytes verification for PDF files
@@ -1577,48 +1587,13 @@ def validate_and_save_submission_file(file: UploadFile) -> tuple[str, str, int, 
             detail="Invalid file format: file must be a valid PDF document (missing %PDF- header).",
         )
 
-    storage = get_storage_backend()
-    storage_backend = settings.STORAGE_BACKEND
-
-    # Generate a unique, safe filename
-    safe_stored_name = f"{uuid.uuid4().hex}{file_ext}"
-
     # Sanitize the original filename for presentation/download headers
     clean_display_name = re.sub(r"[^a-zA-Z0-9_.-]", "_", Path(file.filename).name)
     if not clean_display_name.lower().endswith(file_ext):
         clean_display_name += file_ext
 
-    # Determine storage key based on backend
-    if settings.STORAGE_BACKEND == "s3":
-        key = f"{settings.S3_SUBMISSIONS_PREFIX.rstrip('/')}/{safe_stored_name}"
-    else:
-        settings.SUBMISSIONS_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
-        target_path = settings.SUBMISSIONS_UPLOAD_DIR / safe_stored_name
-        key = str(target_path)
-
-    # Write file to storage backend
-    try:
-        storage.write_staging(key, contents)
-    except Exception as exc:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to store submission file: {str(exc)}",
-        )
-
-    # Verify the write (HEAD check)
-    try:
-        head = storage.head(key)
-        if head.get("size", 0) != file_size:
-            raise RuntimeError(f"Staged object size mismatch: expected {file_size}, got {head.get('size')}")
-    except Exception as e:
-        # Clean up on verification failure
-        try:
-            storage.delete(key)
-        except Exception:
-            pass
-        raise RuntimeError(f"Staged object verification failed: {e}")
-
-    return key, clean_display_name, file_size, storage_backend
+    file_sha256 = hashlib.sha256(contents).hexdigest()
+    return contents, clean_display_name, file_size, file_sha256
 
 
 def serialize_submission(sub: Submission, viewer_role: str = "teacher") -> SubmissionResponse:
@@ -1723,24 +1698,9 @@ async def submit_assignment_work(
         )
 
     now = datetime.now(timezone.utc)
-    # Check for individual extension or base due date
-    ext = (
-        db.query(DeadlineExtension)
-        .filter(
-            DeadlineExtension.assignment_id == id,
-            DeadlineExtension.student_id == student.id,
-        )
-        .first()
-    )
-    effective_deadline = ext.extended_due_date if ext else assignment.due_date
-    if effective_deadline.tzinfo is None:
-        effective_deadline = effective_deadline.replace(tzinfo=timezone.utc)
 
-    grace_minutes = assignment.grace_period_minutes or 0
-    grace_deadline = effective_deadline + timedelta(minutes=grace_minutes)
-
-    # Check for existing submission
-    existing = (
+    # Fail fast on draft/late/resubmission policy rules before parsing/staging uploaded file
+    existing_pre = (
         db.query(Submission)
         .filter(
             Submission.assignment_id == id,
@@ -1748,50 +1708,13 @@ async def submit_assignment_work(
         )
         .first()
     )
-    if existing:
-        if existing.resubmission_allowed:
-            if existing.resubmission_deadline:
-                resub_dl = existing.resubmission_deadline
-                if resub_dl.tzinfo is None:
-                    resub_dl = resub_dl.replace(tzinfo=timezone.utc)
-                if now > resub_dl:
-                    raise HTTPException(
-                        status_code=status.HTTP_400_BAD_REQUEST,
-                        detail="The resubmission deadline for this assignment has expired.",
-                    )
-                is_late = now > resub_dl
-            else:
-                is_late = now > effective_deadline
-        elif assignment.resubmission_policy == "until_due":
-            if existing.status in ("graded", "released") or existing.grade is not None:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="This submission has already been graded or released. Resubmission requires explicit teacher authorization.",
-                )
-            if now > effective_deadline:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="Resubmission deadline has passed. Submissions after due date cannot replace prior work.",
-                )
-            is_late = False
-        else:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="You have already submitted work for this assignment. Duplicate submissions are not permitted without teacher authorization.",
-            )
-    else:
-        if now <= effective_deadline:
-            is_late = False
-        elif now <= grace_deadline:
-            is_late = False  # Submitted within allowable grace period
-        else:
-            is_late = True
-
-        if is_late and not assignment.allow_late:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Late submissions are not accepted for this assignment.",
-            )
+    evaluate_submission_attempt(
+        db=db,
+        assignment=assignment,
+        student_id=student.id,
+        existing=existing_pre,
+        now=now,
+    )
 
     content_type = request.headers.get("content-type", "")
     if not (content_type.startswith("multipart/form-data") or content_type.startswith("application/x-www-form-urlencoded")):
@@ -1810,10 +1733,44 @@ async def submit_assignment_work(
             detail="A completed-work file is required for submission.",
         )
 
-    saved_file_path, clean_display_name, file_size, storage_backend = validate_and_save_submission_file(upload_file)
+    file_bytes, clean_display_name, file_size, file_sha256 = validate_submission_upload(upload_file)
+
+    lease = stage_file(
+        db=db,
+        user_id=student.id,
+        assignment_id=assignment.id,
+        file_bytes=file_bytes,
+        original_filename=clean_display_name,
+    )
+    lease = finalize_staged_upload(db=db, staging_token=lease.staging_token)
+
+    saved_file_path = lease.final_target_path
+    storage_backend = lease.storage_backend
+    old_file_path_to_delete: Optional[str] = None
+    old_storage_backend: Optional[str] = None
+
     try:
+        sub_query = db.query(Submission).filter(
+            Submission.assignment_id == id,
+            Submission.student_id == student.id,
+        )
+        bind = db.get_bind()
+        if bind and bind.dialect.name in ("postgresql", "mysql"):
+            sub_query = sub_query.with_for_update()
+        existing = sub_query.first()
+
+        # Re-evaluate policy under row lock before committing metadata
+        decision = evaluate_submission_attempt(
+            db=db,
+            assignment=assignment,
+            student_id=student.id,
+            existing=existing,
+            now=now,
+        )
+        eff_policy = decision.effective_policy
+        init_verif = "PENDING" if eff_policy.require_physical_sign else "NOT_REQUIRED"
+
         if existing:
-            old_file_path = existing.file_path
             was_authorized_resubmission = bool(existing.resubmission_allowed)
             if was_authorized_resubmission:
                 # Preserve current submission in history for teacher-authorized resubmissions
@@ -1835,16 +1792,10 @@ async def submit_assignment_work(
                 )
                 db.add(history_entry)
                 existing.attempt_number = (existing.attempt_number or 1) + 1
-            else:
-                # Student replaces prior ungraded work under until_due policy: clean up old file
-                if old_file_path and old_file_path != saved_file_path:
-                    try:
-                        delete_file(old_file_path, storage_backend=existing.storage_backend)
-                    except Exception:
-                        pass
-
-            eff_policy = resolve_effective_policy(db, assignment_id=assignment.id)
-            init_verif = "PENDING" if eff_policy.require_physical_sign else "NOT_REQUIRED"
+            elif existing.file_path and existing.file_path != saved_file_path:
+                # Defer deleting old ungraded until_due file until after db.commit() succeeds
+                old_file_path_to_delete = existing.file_path
+                old_storage_backend = existing.storage_backend
 
             # Update existing submission
             existing.file_path = saved_file_path
@@ -1853,7 +1804,7 @@ async def submit_assignment_work(
             existing.storage_backend = storage_backend
             existing.notes = str(notes).strip() if notes and str(notes).strip() else None
             existing.submitted_at = now
-            existing.is_late = is_late
+            existing.is_late = decision.is_late
             existing.status = "submitted"
             existing.submission_status = "SUBMITTED"
             existing.verification_status = init_verif
@@ -1883,11 +1834,14 @@ async def submit_assignment_work(
                 file_name=clean_display_name,
                 file_size=file_size,
                 storage_backend=storage_backend,
+                file_sha256=file_sha256,
                 notes=existing.notes,
                 submitted_at=now,
-                original_is_late=is_late,
-                is_late=is_late,
-                snapshot_due_date=effective_deadline,
+                original_is_late=decision.is_late,
+                original_late_minutes=decision.late_minutes,
+                is_late=decision.is_late,
+                late_minutes=decision.late_minutes,
+                snapshot_due_date=decision.effective_deadline,
                 snapshot_require_physical_sign=eff_policy.require_physical_sign,
                 snapshot_block_grading_until_verified=eff_policy.block_grading_until_verified,
                 snapshot_allow_late=eff_policy.allow_late,
@@ -1902,6 +1856,12 @@ async def submit_assignment_work(
             db.commit()
             db.refresh(existing)
 
+            if old_file_path_to_delete:
+                try:
+                    delete_file(old_file_path_to_delete, storage_backend=old_storage_backend)
+                except Exception:
+                    logger.warning("Failed to delete replaced submission file %s after commit", old_file_path_to_delete)
+
             create_notification(
                 db=db,
                 user_id=student.id,
@@ -1912,9 +1872,6 @@ async def submit_assignment_work(
             )
             return serialize_submission(existing)
         else:
-            eff_policy = resolve_effective_policy(db, assignment_id=assignment.id)
-            init_verif = "PENDING" if eff_policy.require_physical_sign else "NOT_REQUIRED"
-
             submission = Submission(
                 assignment_id=assignment.id,
                 student_id=student.id,
@@ -1924,7 +1881,7 @@ async def submit_assignment_work(
                 storage_backend=storage_backend,
                 notes=str(notes).strip() if notes and str(notes).strip() else None,
                 submitted_at=now,
-                is_late=is_late,
+                is_late=decision.is_late,
                 attempt_number=1,
                 submission_status="SUBMITTED",
                 verification_status=init_verif,
@@ -1941,11 +1898,14 @@ async def submit_assignment_work(
                 file_name=clean_display_name,
                 file_size=file_size,
                 storage_backend=storage_backend,
+                file_sha256=file_sha256,
                 notes=submission.notes,
                 submitted_at=now,
-                original_is_late=is_late,
-                is_late=is_late,
-                snapshot_due_date=effective_deadline,
+                original_is_late=decision.is_late,
+                original_late_minutes=decision.late_minutes,
+                is_late=decision.is_late,
+                late_minutes=decision.late_minutes,
+                snapshot_due_date=decision.effective_deadline,
                 snapshot_require_physical_sign=eff_policy.require_physical_sign,
                 snapshot_block_grading_until_verified=eff_policy.block_grading_until_verified,
                 snapshot_allow_late=eff_policy.allow_late,
@@ -1968,10 +1928,28 @@ async def submit_assignment_work(
                 link="/#assignments",
             )
             return serialize_submission(submission)
-    except HTTPException:
-        raise
-    except Exception as exc:
+    except IntegrityError:
         db.rollback()
+        if saved_file_path:
+            try:
+                delete_file(saved_file_path, storage_backend=storage_backend)
+            except Exception:
+                logger.warning("Failed to remove staged submission file %s after rollback", saved_file_path)
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This submission was updated concurrently. Please retry your upload.",
+        )
+    except HTTPException:
+        db.rollback()
+        if saved_file_path:
+            try:
+                delete_file(saved_file_path, storage_backend=storage_backend)
+            except Exception:
+                logger.warning("Failed to remove staged submission file %s after failure", saved_file_path)
+        raise
+    except Exception:
+        db.rollback()
+        logger.exception("Database error while saving submission for assignment %s", id)
         if saved_file_path:
             try:
                 delete_file(saved_file_path, storage_backend=storage_backend)
@@ -1979,7 +1957,7 @@ async def submit_assignment_work(
                 pass
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Database error while saving submission: {str(exc)}",
+            detail="Failed to save submission due to an internal error.",
         )
 
 
@@ -2083,8 +2061,13 @@ def download_submission_file(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Access denied: You cannot download another student's submission.",
             )
-    else:
+    elif current_user.role == "teacher":
         verify_teacher_assignment_ownership(assignment, current_user.id)
+    else:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied.",
+        )
 
     return serve_submission_file(submission, content_disposition="attachment")
 
@@ -2162,8 +2145,13 @@ def preview_submission_file(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Access denied: You cannot preview another student's submission.",
             )
-    else:
+    elif current_user.role == "teacher":
         verify_teacher_assignment_ownership(assignment, current_user.id)
+    else:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied.",
+        )
 
     file_ext = Path(submission.file_name).suffix.lower()
     if file_ext == ".pdf":
@@ -2443,6 +2431,13 @@ def grade_submission(
             detail=f"Submission with ID {submission_id} not found",
         )
 
+    eff_policy = resolve_effective_policy(db, assignment_id=assignment.id)
+    if eff_policy.block_grading_until_verified and submission.verification_status != "VERIFIED":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Grading is blocked by policy: physical verification is strictly required before evaluation.",
+        )
+
     # Validate grade against assignment max_marks
     if payload.grade < 0.0:
         raise HTTPException(
@@ -2549,12 +2544,14 @@ def release_single_submission_grade(
             detail="Cannot release un-graded submission. Please grade the submission first.",
         )
 
+    was_already_released = submission.status == "released" and submission.grading_status == "RELEASED"
     submission.status = "released"
     submission.grading_status = "RELEASED"
     submission.submission_status = "GRADED"
     if not submission.released_at:
         submission.released_at = datetime.now(timezone.utc)
 
+    newly_published_grade = False
     if submission.active_version_id:
         g = (
             db.query(Grade)
@@ -2565,28 +2562,34 @@ def release_single_submission_grade(
             .first()
         )
         if g:
-            submission.published_grade_id = g.id
-            rel_ev = GradeReleaseEvent(
-                submission_id=submission.id,
-                grade_id=g.id,
-                event_type="RELEASE",
-                actor_id=teacher.id,
-                channel="single_manual",
-                created_at=submission.released_at,
+            already_published_grade = (
+                was_already_released and submission.published_grade_id == g.id
             )
-            db.add(rel_ev)
+            submission.published_grade_id = g.id
+            if not already_published_grade:
+                newly_published_grade = True
+                rel_ev = GradeReleaseEvent(
+                    submission_id=submission.id,
+                    grade_id=g.id,
+                    event_type="RELEASE",
+                    actor_id=teacher.id,
+                    channel="single_manual",
+                    created_at=submission.released_at,
+                )
+                db.add(rel_ev)
 
     db.commit()
     db.refresh(submission)
 
-    create_notification(
-        db=db,
-        user_id=submission.student_id,
-        title="Grade Released",
-        message=f"Your grade for '{assignment.title}' is now released: {submission.grade}/{assignment.max_marks}.",
-        notif_type="grade_released",
-        link="/#assignments",
-    )
+    if not was_already_released or newly_published_grade:
+        create_notification(
+            db=db,
+            user_id=submission.student_id,
+            title="Grade Released",
+            message=f"Your grade for '{assignment.title}' is now released: {submission.grade}/{assignment.max_marks}.",
+            notif_type="grade_released",
+            link="/#assignments",
+        )
 
     return serialize_submission(submission, viewer_role="teacher")
 
