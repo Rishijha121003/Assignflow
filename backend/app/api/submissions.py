@@ -7,7 +7,7 @@ from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 
-from app.core.auth import get_current_user, require_student
+from app.core.auth import get_current_user, require_assignment_teacher, require_student
 from app.db.session import get_db
 from app.models.assignment import Assignment
 from app.models.classroom import Class, ClassEnrollment
@@ -129,6 +129,29 @@ def list_user_submissions(
     return results
 
 
+def _authorize_submission_access(
+    db: Session,
+    sub: Optional[Submission],
+    current_user: User,
+) -> None:
+    """
+    Enforces strict fail-closed access control for reading a submission or its versions:
+    - Students may access ONLY their own submissions.
+    - Teachers may access ONLY submissions for assignments they own (directly or via class ownership).
+    - Missing submission/assignment metadata or any other role is denied with HTTP 403.
+    """
+    if sub is None:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied.")
+    if current_user.role == "student":
+        if sub.student_id != current_user.id:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied.")
+        return
+    if current_user.role == "teacher":
+        require_assignment_teacher(db, sub.assignment, current_user)
+        return
+    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied.")
+
+
 @router.get(
     "/{submission_id}",
     response_model=SubmissionResponse,
@@ -143,12 +166,8 @@ def get_submission_by_id(
     if not sub:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Submission not found.")
 
+    _authorize_submission_access(db, sub, current_user)
     assignment = sub.assignment
-    if current_user.role == "student" and sub.student_id != current_user.id:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied.")
-    if current_user.role == "teacher" and assignment and assignment.created_by_id != current_user.id:
-        if assignment.classroom and assignment.classroom.teacher_id != current_user.id:
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied.")
 
     student = sub.student
     is_teacher = (current_user.role == "teacher")
@@ -204,9 +223,7 @@ def get_submission_versions(
     if not sub:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Submission not found.")
 
-    # Authorization
-    if current_user.role == "student" and sub.student_id != current_user.id:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied.")
+    _authorize_submission_access(db, sub, current_user)
 
     versions = (
         db.query(SubmissionVersion)
@@ -237,67 +254,6 @@ def get_submission_versions(
 
 
 @router.get(
-    "/{submission_id}",
-    response_model=SubmissionResponse,
-    summary="Get single submission details by ID",
-)
-def get_submission_by_id(
-    submission_id: int,
-    current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
-):
-    sub = db.query(Submission).filter(Submission.id == submission_id).first()
-    if not sub:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Submission not found.")
-
-    assignment = sub.assignment
-    if current_user.role == "student" and sub.student_id != current_user.id:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied.")
-    if current_user.role == "teacher" and assignment and assignment.created_by_id != current_user.id:
-        if assignment.classroom and assignment.classroom.teacher_id != current_user.id:
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied.")
-
-    student = sub.student
-    is_teacher = (current_user.role == "teacher")
-    is_released = (sub.status == "released" or sub.grading_status == "RELEASED")
-    show_grade = is_teacher or is_released
-
-    return SubmissionResponse(
-        id=sub.id,
-        assignment_id=sub.assignment_id,
-        student_id=sub.student_id,
-        student_name=student.full_name if student else "Student",
-        student_email=student.email if student else "",
-        file_name=sub.file_name,
-        file_size=sub.file_size,
-        notes=sub.notes,
-        submitted_at=sub.submitted_at,
-        is_late=sub.is_late,
-        status=sub.status if show_grade else "submitted",
-        grade=float(sub.grade) if (show_grade and sub.grade is not None) else None,
-        feedback=sub.feedback if show_grade else None,
-        submission_status=sub.submission_status or "SUBMITTED",
-        # Mask teacher-side workflow state from students (same mask pattern as assignments.py)
-        verification_status=(
-            (sub.verification_status or "NOT_REQUIRED")
-            if is_teacher
-            else ("VERIFIED" if sub.verification_status == "VERIFIED" else "NOT_REQUIRED")
-        ),
-        grading_status=(
-            (sub.grading_status or "UNGRADED")
-            if is_teacher
-            else ("RELEASED" if is_released else "UNGRADED")
-        ),
-        active_version_id=sub.active_version_id,
-        published_grade_id=sub.published_grade_id if show_grade else None,
-        attempt_number=sub.attempt_number or 1,
-        max_marks=float(assignment.max_marks or 100.0) if assignment else 100.0,
-        download_url=f"/api/assignments/{sub.assignment_id}/submissions/{sub.id}/download",
-        preview_url=f"/api/assignments/{sub.assignment_id}/submissions/{sub.id}/preview",
-    )
-
-
-@router.get(
     "/versions/{version_id}/download",
     summary="Download specific historical submission version PDF",
 )
@@ -311,8 +267,9 @@ def download_submission_version(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Submission version not found.")
 
     sub = version.submission
-    if current_user.role == "student" and sub.student_id != current_user.id:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied.")
+    if not sub:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Submission not found.")
+    _authorize_submission_access(db, sub, current_user)
 
     return serve_submission_version(version, content_disposition="attachment")
 

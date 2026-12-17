@@ -175,17 +175,19 @@ def verify_teacher_class_ownership(class_id: Optional[int], teacher_id: int, db:
     return target_class.id
 
 
-def verify_teacher_assignment_ownership(assignment: Assignment, teacher_id: int) -> None:
+def verify_teacher_assignment_ownership(assignment: Optional[Assignment], teacher_id: int) -> None:
     """
     Verifies that the teacher either created the assignment or is the teacher of its class.
-    Preserves legacy unassigned assignments (created_by_id is None and class_id is None).
-    Raises HTTP 403 Forbidden if teacher does not own the assignment.
+    Fails closed (HTTP 403 Forbidden) if assignment or ownership metadata is missing.
     """
-    if assignment.created_by_id and assignment.created_by_id == teacher_id:
+    if assignment is None or teacher_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied: You do not own this assignment.",
+        )
+    if assignment.created_by_id is not None and assignment.created_by_id == teacher_id:
         return
-    if assignment.classroom and assignment.classroom.teacher_id == teacher_id:
-        return
-    if assignment.created_by_id is None and assignment.class_id is None:
+    if assignment.classroom is not None and assignment.classroom.teacher_id == teacher_id:
         return
     raise HTTPException(
         status_code=status.HTTP_403_FORBIDDEN,
@@ -1504,14 +1506,13 @@ def download_assignment_pdf(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Access denied: You are not enrolled in the class for this assignment.",
             )
+    elif current_user.role == "teacher":
+        verify_teacher_assignment_ownership(assignment, current_user.id)
     else:
-        # Teacher check
-        if assignment.created_by_id and assignment.created_by_id != current_user.id:
-            if assignment.classroom and assignment.classroom.teacher_id != current_user.id:
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail="Access denied: You do not own this assignment.",
-                )
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied.",
+        )
 
     return serve_assignment_pdf(assignment, content_disposition="inline")
 

@@ -123,15 +123,21 @@ def require_class_teacher(db: Session, class_id: int, teacher: User) -> Class:
     return cls
 
 
-def require_assignment_teacher(db: Session, assignment: "Assignment", teacher: User) -> None:
+def require_assignment_teacher(db: Session, assignment: Optional["Assignment"], teacher: User) -> None:
     """
     Verifies that the teacher may manage the given assignment: either they
     created it, or they own the class the assignment belongs to.
-    Raises HTTP 403 Forbidden otherwise.
+    Fails closed (HTTP 403) when assignment or ownership metadata is missing,
+    or when the caller is not a teacher.
     """
-    if getattr(assignment, "created_by_id", None) == teacher.id:
+    if assignment is None or teacher is None or teacher.role != "teacher":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied: You do not have permission to manage this assignment.",
+        )
+    if getattr(assignment, "created_by_id", None) is not None and assignment.created_by_id == teacher.id:
         return
-    if assignment.class_id:
+    if assignment.class_id is not None:
         require_class_teacher(db, assignment.class_id, teacher)
         return
     raise HTTPException(
