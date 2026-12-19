@@ -4,22 +4,31 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import FileResponse
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 
-from app.core.auth import get_current_user, require_student
+from app.core.auth import (
+    get_current_user,
+    get_teacher_accessible_assignment_ids,
+    require_assignment_teacher,
+    require_student,
+    resolve_authoritative_assignment_teacher_id,
+)
 from app.db.session import get_db
 from app.models.assignment import Assignment
 from app.models.classroom import Class, ClassEnrollment
 from app.models.submission import Submission
 from app.models.submission_version import SubmissionVersion
 from app.models.user import User
+from app.models.correction import SubmissionHistory
 from app.schemas.submission import (
     SubmissionResponse,
     SubmissionVersionResponse,
 )
 from app.services.image_pdf_service import compile_photos_to_pdf, MAX_INPUT_BYTES
-from app.services.policy_service import resolve_effective_policy
+from app.services.notification_service import create_notification
+from app.services.policy_service import evaluate_submission_attempt
 from app.services.storage_service import finalize_staged_upload, stage_file
 from app.services.file_serving import delete_file, serve_submission_version
 
@@ -42,22 +51,9 @@ def list_user_submissions(
     - Student: all submissions submitted by the student across all assignments.
     """
     if current_user.role == "teacher":
-        teacher_classes = (
-            db.query(Class)
-            .filter(Class.teacher_id == current_user.id)
-            .all()
+        assignment_ids = get_teacher_accessible_assignment_ids(
+            db, current_user.id, include_unassigned_legacy=False
         )
-        teacher_class_ids = [c.id for c in teacher_classes]
-
-        assignments = (
-            db.query(Assignment)
-            .filter(
-                (Assignment.created_by_id == current_user.id)
-                | (Assignment.class_id.in_(teacher_class_ids))
-            )
-            .all()
-        )
-        assignment_ids = [a.id for a in assignments]
         if not assignment_ids:
             return []
 
@@ -67,12 +63,17 @@ def list_user_submissions(
             .order_by(Submission.submitted_at.desc())
             .all()
         )
-    else:
+    elif current_user.role == "student":
         submissions = (
             db.query(Submission)
             .filter(Submission.student_id == current_user.id)
             .order_by(Submission.submitted_at.desc())
             .all()
+        )
+    else:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied.",
         )
 
     results = []
@@ -129,6 +130,29 @@ def list_user_submissions(
     return results
 
 
+def _authorize_submission_access(
+    db: Session,
+    sub: Optional[Submission],
+    current_user: User,
+) -> None:
+    """
+    Enforces strict fail-closed access control for reading a submission or its versions:
+    - Students may access ONLY their own submissions.
+    - Teachers may access ONLY submissions for assignments they own (directly or via class ownership).
+    - Missing submission/assignment metadata or any other role is denied with HTTP 403.
+    """
+    if sub is None:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied.")
+    if current_user.role == "student":
+        if sub.student_id != current_user.id:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied.")
+        return
+    if current_user.role == "teacher":
+        require_assignment_teacher(db, sub.assignment, current_user)
+        return
+    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied.")
+
+
 @router.get(
     "/{submission_id}",
     response_model=SubmissionResponse,
@@ -143,12 +167,8 @@ def get_submission_by_id(
     if not sub:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Submission not found.")
 
+    _authorize_submission_access(db, sub, current_user)
     assignment = sub.assignment
-    if current_user.role == "student" and sub.student_id != current_user.id:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied.")
-    if current_user.role == "teacher" and assignment and assignment.created_by_id != current_user.id:
-        if assignment.classroom and assignment.classroom.teacher_id != current_user.id:
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied.")
 
     student = sub.student
     is_teacher = (current_user.role == "teacher")
@@ -204,9 +224,7 @@ def get_submission_versions(
     if not sub:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Submission not found.")
 
-    # Authorization
-    if current_user.role == "student" and sub.student_id != current_user.id:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied.")
+    _authorize_submission_access(db, sub, current_user)
 
     versions = (
         db.query(SubmissionVersion)
@@ -237,67 +255,6 @@ def get_submission_versions(
 
 
 @router.get(
-    "/{submission_id}",
-    response_model=SubmissionResponse,
-    summary="Get single submission details by ID",
-)
-def get_submission_by_id(
-    submission_id: int,
-    current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
-):
-    sub = db.query(Submission).filter(Submission.id == submission_id).first()
-    if not sub:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Submission not found.")
-
-    assignment = sub.assignment
-    if current_user.role == "student" and sub.student_id != current_user.id:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied.")
-    if current_user.role == "teacher" and assignment and assignment.created_by_id != current_user.id:
-        if assignment.classroom and assignment.classroom.teacher_id != current_user.id:
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied.")
-
-    student = sub.student
-    is_teacher = (current_user.role == "teacher")
-    is_released = (sub.status == "released" or sub.grading_status == "RELEASED")
-    show_grade = is_teacher or is_released
-
-    return SubmissionResponse(
-        id=sub.id,
-        assignment_id=sub.assignment_id,
-        student_id=sub.student_id,
-        student_name=student.full_name if student else "Student",
-        student_email=student.email if student else "",
-        file_name=sub.file_name,
-        file_size=sub.file_size,
-        notes=sub.notes,
-        submitted_at=sub.submitted_at,
-        is_late=sub.is_late,
-        status=sub.status if show_grade else "submitted",
-        grade=float(sub.grade) if (show_grade and sub.grade is not None) else None,
-        feedback=sub.feedback if show_grade else None,
-        submission_status=sub.submission_status or "SUBMITTED",
-        # Mask teacher-side workflow state from students (same mask pattern as assignments.py)
-        verification_status=(
-            (sub.verification_status or "NOT_REQUIRED")
-            if is_teacher
-            else ("VERIFIED" if sub.verification_status == "VERIFIED" else "NOT_REQUIRED")
-        ),
-        grading_status=(
-            (sub.grading_status or "UNGRADED")
-            if is_teacher
-            else ("RELEASED" if is_released else "UNGRADED")
-        ),
-        active_version_id=sub.active_version_id,
-        published_grade_id=sub.published_grade_id if show_grade else None,
-        attempt_number=sub.attempt_number or 1,
-        max_marks=float(assignment.max_marks or 100.0) if assignment else 100.0,
-        download_url=f"/api/assignments/{sub.assignment_id}/submissions/{sub.id}/download",
-        preview_url=f"/api/assignments/{sub.assignment_id}/submissions/{sub.id}/preview",
-    )
-
-
-@router.get(
     "/versions/{version_id}/download",
     summary="Download specific historical submission version PDF",
 )
@@ -311,8 +268,9 @@ def download_submission_version(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Submission version not found.")
 
     sub = version.submission
-    if current_user.role == "student" and sub.student_id != current_user.id:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied.")
+    if not sub:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Submission not found.")
+    _authorize_submission_access(db, sub, current_user)
 
     return serve_submission_version(version, content_disposition="attachment")
 
@@ -337,7 +295,7 @@ async def upload_multi_photo_submission(
             content_length_int = None
         if content_length_int is not None and content_length_int > MAX_PHOTO_CONTENT_LENGTH:
             raise HTTPException(
-                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
                 detail=f"Upload exceeds the maximum allowed size of {int(MAX_INPUT_BYTES / (1024 * 1024))}MB for photo submissions.",
             )
 
@@ -360,14 +318,13 @@ async def upload_multi_photo_submission(
 
     notes = form.get("notes")
 
-    # Collect photos from form
-    photo_files = []
+    # Collect photo UploadFile references before reading bytes into memory
+    photo_uploads = []
     for key, val in form.multi_items():
         if key in ("photos", "photos[]", "photo", "files", "file") and hasattr(val, "filename") and val.filename:
-            raw = await val.read()
-            photo_files.append((val.filename, raw))
+            photo_uploads.append((val.filename, val))
 
-    if not photo_files:
+    if not photo_uploads:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="At least one photo file is required.",
@@ -388,6 +345,21 @@ async def upload_multi_photo_submission(
     if not is_enrolled:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You are not enrolled in this class.")
 
+    existing_pre = (
+        db.query(Submission)
+        .filter(Submission.assignment_id == assignment.id, Submission.student_id == student.id)
+        .first()
+    )
+    # Fail fast on draft/late/resubmission policy violations before reading or compiling photos
+    evaluate_submission_attempt(
+        db=db,
+        assignment=assignment,
+        student_id=student.id,
+        existing=existing_pre,
+    )
+
+    photo_files = [(fname, await fobj.read()) for fname, fobj in photo_uploads]
+
     # Compile photos to PDF
     try:
         pdf_bytes, file_sha256 = compile_photos_to_pdf(photo_files)
@@ -407,57 +379,96 @@ async def upload_multi_photo_submission(
     )
     lease = finalize_staged_upload(db=db, staging_token=lease.staging_token)
 
-    # Resolve policy
-    policy = resolve_effective_policy(db, assignment_id=assignment.id)
-    initial_verif_status = "PENDING" if policy.require_physical_sign else "NOT_REQUIRED"
-
-    due_dt = assignment.due_date
-    if due_dt.tzinfo is None:
-        due_dt = due_dt.replace(tzinfo=timezone.utc)
-    is_late = now > due_dt
-
-    existing = (
-        db.query(Submission)
-        .filter(Submission.assignment_id == assignment.id, Submission.student_id == student.id)
-        .with_for_update()
-        .first()
-    )
+    old_file_to_delete: Optional[str] = None
+    old_storage_backend: Optional[str] = None
 
     try:
+        existing = (
+            db.query(Submission)
+            .filter(Submission.assignment_id == assignment.id, Submission.student_id == student.id)
+            .with_for_update()
+            .first()
+        )
+        decision = evaluate_submission_attempt(
+            db=db,
+            assignment=assignment,
+            student_id=student.id,
+            existing=existing,
+            now=now,
+        )
+        policy = decision.effective_policy
+        initial_verif_status = "PENDING" if policy.require_physical_sign else "NOT_REQUIRED"
+
         if existing:
-            new_attempt = (existing.attempt_number or 1) + 1
+            was_authorized_resubmission = bool(existing.resubmission_allowed)
+            if was_authorized_resubmission:
+                history_entry = SubmissionHistory(
+                    submission_id=existing.id,
+                    assignment_id=existing.assignment_id,
+                    student_id=existing.student_id,
+                    attempt_number=existing.attempt_number or 1,
+                    file_path=existing.file_path,
+                    file_name=existing.file_name,
+                    file_size=existing.file_size,
+                    notes=existing.notes,
+                    submitted_at=existing.submitted_at,
+                    is_late=existing.is_late or False,
+                    grade=existing.grade,
+                    feedback=existing.feedback,
+                    status=existing.status or "submitted",
+                    archived_at=now,
+                )
+                db.add(history_entry)
+                existing.attempt_number = (existing.attempt_number or 1) + 1
+            elif existing.file_path and existing.file_path != lease.final_target_path:
+                old_file_to_delete = existing.file_path
+                old_storage_backend = existing.storage_backend
+
+            max_v = (
+                db.query(func.max(SubmissionVersion.version_number))
+                .filter(SubmissionVersion.submission_id == existing.id)
+                .scalar()
+                or 0
+            )
+            ver_num = max(existing.attempt_number or 1, max_v + 1)
+            existing.attempt_number = ver_num
+
             existing.file_path = lease.final_target_path
             existing.file_name = display_filename
             existing.file_size = lease.file_size
             existing.storage_backend = lease.storage_backend
-            existing.notes = str(notes).strip() if notes else None
+            existing.notes = str(notes).strip() if notes and str(notes).strip() else None
             existing.submitted_at = now
-            existing.is_late = is_late
-            existing.attempt_number = new_attempt
+            existing.is_late = decision.is_late
             existing.submission_status = "SUBMITTED"
             existing.verification_status = initial_verif_status
             existing.grading_status = "UNGRADED"
             existing.published_grade_id = None
             existing.grade = None
             existing.feedback = None
+            existing.graded_at = None
+            existing.released_at = None
             existing.status = "submitted"
+            existing.resubmission_allowed = False
+            existing.resubmission_deadline = None
+            existing.resubmission_note = None
 
             # Create new SubmissionVersion
             version = SubmissionVersion(
                 submission_id=existing.id,
-                version_number=new_attempt,
+                version_number=ver_num,
                 file_path=lease.final_target_path,
                 file_name=display_filename,
                 file_size=lease.file_size,
                 storage_backend=lease.storage_backend,
                 file_sha256=file_sha256,
-                notes=str(notes).strip() if notes else None,
+                notes=existing.notes,
                 submitted_at=now,
-                original_is_late=is_late,
-                original_late_minutes=0,
-                is_late=is_late,
-                late_minutes=0,
-                snapshot_due_date=due_dt,
+                original_is_late=decision.is_late,
+                original_late_minutes=decision.late_minutes,
+                is_late=decision.is_late,
+                late_minutes=decision.late_minutes,
+                snapshot_due_date=decision.effective_deadline,
                 snapshot_require_physical_sign=policy.require_physical_sign,
                 snapshot_block_grading_until_verified=policy.block_grading_until_verified,
                 snapshot_allow_late=policy.allow_late,
@@ -479,9 +490,9 @@ async def upload_multi_photo_submission(
                 file_name=display_filename,
                 file_size=lease.file_size,
                 storage_backend=lease.storage_backend,
-                notes=str(notes).strip() if notes else None,
+                notes=str(notes).strip() if notes and str(notes).strip() else None,
                 submitted_at=now,
-                is_late=is_late,
+                is_late=decision.is_late,
                 attempt_number=1,
                 submission_status="SUBMITTED",
                 verification_status=initial_verif_status,
@@ -499,13 +510,13 @@ async def upload_multi_photo_submission(
                 file_size=lease.file_size,
                 storage_backend=lease.storage_backend,
                 file_sha256=file_sha256,
-                notes=str(notes).strip() if notes else None,
+                notes=submission.notes,
                 submitted_at=now,
-                original_is_late=is_late,
-                original_late_minutes=0,
-                is_late=is_late,
-                late_minutes=0,
-                snapshot_due_date=due_dt,
+                original_is_late=decision.is_late,
+                original_late_minutes=decision.late_minutes,
+                is_late=decision.is_late,
+                late_minutes=decision.late_minutes,
+                snapshot_due_date=decision.effective_deadline,
                 snapshot_require_physical_sign=policy.require_physical_sign,
                 snapshot_block_grading_until_verified=policy.block_grading_until_verified,
                 snapshot_allow_late=policy.allow_late,
@@ -530,6 +541,47 @@ async def upload_multi_photo_submission(
             status_code=status.HTTP_409_CONFLICT,
             detail="This submission was updated concurrently. Please retry your upload.",
         )
+    except HTTPException:
+        db.rollback()
+        try:
+            delete_file(lease.final_target_path, storage_backend=lease.storage_backend)
+        except Exception:
+            logger.warning("Failed to remove staged file %s after policy failure", lease.final_target_path)
+        raise
+    except Exception:
+        db.rollback()
+        try:
+            delete_file(lease.final_target_path, storage_backend=lease.storage_backend)
+        except Exception:
+            logger.warning("Failed to remove staged file %s after unexpected error", lease.final_target_path)
+        raise
+
+    if old_file_to_delete:
+        try:
+            delete_file(old_file_to_delete, storage_backend=old_storage_backend)
+        except Exception:
+            logger.warning("Failed to remove replaced submission file %s after commit", old_file_to_delete)
+
+    target_teacher_id = resolve_authoritative_assignment_teacher_id(db, assignment)
+    if target_teacher_id is not None:
+        if existing is not None:
+            create_notification(
+                db=db,
+                user_id=target_teacher_id,
+                title="Resubmission Received",
+                message=f"{student.full_name} resubmitted '{assignment.title}' (Attempt #{sub_to_return.attempt_number or 1}).",
+                notif_type="submission_received",
+                link="/#assignments",
+            )
+        else:
+            create_notification(
+                db=db,
+                user_id=target_teacher_id,
+                title="New Submission Received",
+                message=f"{student.full_name} submitted '{assignment.title}'.",
+                notif_type="submission_received",
+                link="/#assignments",
+            )
 
     return SubmissionResponse(
         id=sub_to_return.id,

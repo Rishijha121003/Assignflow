@@ -1,25 +1,32 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  Award,
   BarChart3,
+  Bell,
   BookOpen,
-  Calendar,
-  CheckCircle2,
+  CalendarDays,
   CheckSquare,
   ChevronDown,
+  ClipboardCheck,
   FileText,
   FolderOpen,
   GraduationCap,
   Home,
+  Inbox,
   LayoutGrid,
   LineChart,
   LogOut,
   Menu,
+  Network,
+  School,
   Search,
   Settings,
+  UserRound,
   Users,
   X,
 } from "lucide-react";
 import { NavLink, useLocation, useNavigate } from "react-router-dom";
+import { getRoleHomePath, isValidUserRole } from "@/features/auth/roleUtils";
 import { useAuth } from "@/features/auth/useAuth";
 import { NotificationBell } from "@/features/notifications/components/NotificationBell";
 import { cn } from "@/lib/utils/cn";
@@ -38,55 +45,102 @@ interface CommandRoute {
   roles?: UserRole[];
 }
 
-const PRIMARY_NAV_ITEMS: Array<{
+interface NavLinkItem {
   to: string;
   label: string;
   icon: typeof Home;
-  roles?: UserRole[];
-}> = [
-  { to: "/dashboard", label: "Dashboard", icon: LayoutGrid },
-  { to: "/classes", label: "Classes", icon: Users },
-  { to: "/assignments", label: "Assignments", icon: FileText },
-  { to: "/submissions", label: "Submissions", icon: CheckCircle2 },
-  { to: "/reports", label: "Reports", icon: BarChart3, roles: ["teacher"] },
+  roles: UserRole[];
+  end?: boolean;
+}
+
+const PRIMARY_NAV_ITEMS: NavLinkItem[] = [
+  // Admin (5 tiles)
+  { to: "/admin", label: "Overview", icon: LayoutGrid, roles: ["admin"], end: true },
+  { to: "/admin/units", label: "Academic Units", icon: Network, roles: ["admin"] },
+  { to: "/admin/teachers", label: "Teachers", icon: Users, roles: ["admin"] },
+  { to: "/admin/semesters", label: "Semesters", icon: CalendarDays, roles: ["admin"] },
+  { to: "/admin/classes", label: "Classes", icon: School, roles: ["admin"] },
+  // Teacher (5 tiles — Semester intentionally removed from Teacher navigation)
+  { to: "/dashboard", label: "Overview", icon: Home, roles: ["teacher"] },
+  { to: "/classes", label: "My Classes", icon: School, roles: ["teacher"] },
+  { to: "/assignments", label: "Assignments", icon: FileText, roles: ["teacher"] },
+  { to: "/submissions", label: "Submissions", icon: Inbox, roles: ["teacher"] },
+  { to: "/grading", label: "Grading", icon: ClipboardCheck, roles: ["teacher"] },
+  // Student (5 tiles)
+  { to: "/dashboard", label: "Overview", icon: Home, roles: ["student"] },
+  { to: "/classes", label: "My Classes", icon: School, roles: ["student"] },
+  { to: "/assignments", label: "Assignments", icon: FileText, roles: ["student"] },
+  { to: "/submissions", label: "Submissions", icon: Inbox, roles: ["student"] },
+  { to: "/grades", label: "Grades & Feedback", icon: Award, roles: ["student"] },
 ];
 
-const SECONDARY_NAV_ITEMS: Array<{
-  to: string;
-  label: string;
-  icon: typeof Home;
-  roles?: UserRole[];
-}> = [
-  { to: "/semesters", label: "Semesters", icon: Calendar, roles: ["teacher"] },
+const SECONDARY_NAV_ITEMS: NavLinkItem[] = [
   { to: "/quick-sign", label: "Quick Sign", icon: CheckSquare, roles: ["teacher"] },
-  { to: "/resources", label: "Resources", icon: FolderOpen },
-  { to: "/analytics", label: "Analytics", icon: LineChart },
-  { to: "/calendar", label: "Calendar", icon: GraduationCap },
-  { to: "/settings", label: "Settings", icon: Settings },
+  { to: "/resources", label: "Resources", icon: FolderOpen, roles: ["teacher", "student"] },
+  { to: "/reports", label: "Reports", icon: BarChart3, roles: ["teacher"] },
+  { to: "/analytics", label: "Analytics", icon: LineChart, roles: ["teacher", "student"] },
+  { to: "/calendar", label: "Calendar", icon: GraduationCap, roles: ["teacher", "student"] },
+  { to: "/notifications", label: "Notifications", icon: Bell, roles: ["admin", "teacher", "student"] },
+  { to: "/profile", label: "Profile", icon: UserRound, roles: ["admin", "teacher", "student"] },
+  { to: "/settings", label: "Settings", icon: Settings, roles: ["admin", "teacher", "student"] },
 ];
 
 const COMMAND_ROUTES: CommandRoute[] = [
   {
-    to: "/dashboard",
-    label: "Dashboard",
-    description: "Overview, deadlines, and recent activity",
-    keywords: "home overview summary",
+    to: "/admin",
+    label: "Admin Overview",
+    description: "Institution identity and unit scope summary",
+    keywords: "admin overview institution home",
     icon: Home,
+    roles: ["admin"],
   },
   {
-    to: "/semesters",
-    label: "Semesters",
-    description: "Manage academic terms, archive, and finalize",
-    keywords: "terms academic archive finalize",
-    icon: Calendar,
-    roles: ["teacher"],
+    to: "/admin/units",
+    label: "Academic Units",
+    description: "Manage schools and child departments",
+    keywords: "units school department hierarchy",
+    icon: Network,
+    roles: ["admin"],
+  },
+  {
+    to: "/admin/teachers",
+    label: "Teachers",
+    description: "Provision teacher accounts and manage active status",
+    keywords: "teachers accounts provision status",
+    icon: Users,
+    roles: ["admin"],
+  },
+  {
+    to: "/admin/semesters",
+    label: "Unit Semesters",
+    description: "Create and view academic unit semesters",
+    keywords: "semesters terms academic year",
+    icon: CalendarDays,
+    roles: ["admin"],
+  },
+  {
+    to: "/admin/classes",
+    label: "Unit Classes",
+    description: "Manage classes, subjects, teacher assignments, and students",
+    keywords: "classes subjects teachers students enrollment",
+    icon: School,
+    roles: ["admin"],
+  },
+  {
+    to: "/dashboard",
+    label: "Overview",
+    description: "Dashboard summary, deadlines, and recent activity",
+    keywords: "home overview dashboard summary",
+    icon: Home,
+    roles: ["teacher", "student"],
   },
   {
     to: "/classes",
     label: "My Classes",
     description: "View classes, rosters, policies, and join codes",
     keywords: "courses subjects policies join",
-    icon: BookOpen,
+    icon: School,
+    roles: ["teacher", "student"],
   },
   {
     to: "/assignments",
@@ -94,13 +148,31 @@ const COMMAND_ROUTES: CommandRoute[] = [
     description: "Browse, create, and submit coursework",
     keywords: "tasks homework due pdf",
     icon: FileText,
+    roles: ["teacher", "student"],
   },
   {
     to: "/submissions",
     label: "Submissions",
-    description: "Review submitted files, grades, and feedback",
-    keywords: "grading review feedback versions",
-    icon: Users,
+    description: "Review submitted files, versions, and status",
+    keywords: "uploads history review versions",
+    icon: Inbox,
+    roles: ["teacher", "student"],
+  },
+  {
+    to: "/grading",
+    label: "Grading Queue",
+    description: "Evaluate pending work and release student grades",
+    keywords: "grading queue rubric release feedback",
+    icon: ClipboardCheck,
+    roles: ["teacher"],
+  },
+  {
+    to: "/grades",
+    label: "Grades & Feedback",
+    description: "View released scores and instructor feedback",
+    keywords: "grades feedback scores released results",
+    icon: Award,
+    roles: ["student"],
   },
   {
     to: "/quick-sign",
@@ -116,6 +188,7 @@ const COMMAND_ROUTES: CommandRoute[] = [
     description: "Course materials, handouts, and external links",
     keywords: "files links materials handouts",
     icon: FolderOpen,
+    roles: ["teacher", "student"],
   },
   {
     to: "/reports",
@@ -131,6 +204,7 @@ const COMMAND_ROUTES: CommandRoute[] = [
     description: "Performance trends and subject leaderboards",
     keywords: "leaderboard trends performance charts",
     icon: LineChart,
+    roles: ["teacher", "student"],
   },
   {
     to: "/calendar",
@@ -138,20 +212,37 @@ const COMMAND_ROUTES: CommandRoute[] = [
     description: "Upcoming deadlines and schedule view",
     keywords: "schedule deadlines dates",
     icon: GraduationCap,
+    roles: ["teacher", "student"],
+  },
+  {
+    to: "/notifications",
+    label: "Notifications",
+    description: "Review all alerts and activity updates",
+    keywords: "notifications alerts unread updates",
+    icon: Bell,
+    roles: ["admin", "teacher", "student"],
+  },
+  {
+    to: "/profile",
+    label: "Profile",
+    description: "Your account identity and academic scope",
+    keywords: "profile account identity role",
+    icon: UserRound,
+    roles: ["admin", "teacher", "student"],
   },
   {
     to: "/settings",
     label: "Settings",
     description: "Account profile and notification preferences",
-    keywords: "profile notifications preferences",
+    keywords: "profile notifications preferences settings",
     icon: Settings,
+    roles: ["admin", "teacher", "student"],
   },
 ];
 
 export function Navbar({ onMenuOpen }: NavbarProps) {
   const { user, logout } = useAuth();
   const [menuOpen, setMenuOpen] = useState(false);
-  const [moreOpen, setMoreOpen] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -165,20 +256,24 @@ export function Navbar({ onMenuOpen }: NavbarProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
-  const role = user?.role ?? "student";
+  const role = isValidUserRole(user?.role) ? user.role : null;
+  const homePath = getRoleHomePath(role);
 
   const visiblePrimaryNav = useMemo(
-    () => PRIMARY_NAV_ITEMS.filter((item) => !item.roles || item.roles.includes(role)),
+    () => (role ? PRIMARY_NAV_ITEMS.filter((item) => item.roles.includes(role)) : []),
     [role]
   );
 
   const visibleSecondaryNav = useMemo(
-    () => SECONDARY_NAV_ITEMS.filter((item) => !item.roles || item.roles.includes(role)),
+    () => (role ? SECONDARY_NAV_ITEMS.filter((item) => item.roles.includes(role)) : []),
     [role]
   );
 
   const authorizedRoutes = useMemo(
-    () => COMMAND_ROUTES.filter((item) => !item.roles || item.roles.includes(role)),
+    () =>
+      role
+        ? COMMAND_ROUTES.filter((item) => !item.roles || item.roles.includes(role))
+        : [],
     [role]
   );
 
@@ -251,23 +346,20 @@ export function Navbar({ onMenuOpen }: NavbarProps) {
 
   useEffect(() => {
     setMenuOpen(false);
-    setMoreOpen(false);
     setMobileNavOpen(false);
   }, [location.pathname]);
 
   useEffect(() => {
-    if (!menuOpen && !moreOpen && !mobileNavOpen) return;
+    if (!menuOpen && !mobileNavOpen) return;
     const onOutsideClick = (e: MouseEvent) => {
       if (headerRef.current && !headerRef.current.contains(e.target as Node)) {
         setMenuOpen(false);
-        setMoreOpen(false);
         setMobileNavOpen(false);
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape" && !paletteOpen) {
         setMenuOpen(false);
-        setMoreOpen(false);
         setMobileNavOpen(false);
       }
     };
@@ -277,7 +369,7 @@ export function Navbar({ onMenuOpen }: NavbarProps) {
       window.removeEventListener("mousedown", onOutsideClick);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [menuOpen, moreOpen, mobileNavOpen, paletteOpen]);
+  }, [menuOpen, mobileNavOpen, paletteOpen]);
 
   const handleDialogKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (e.key === "Escape") {
@@ -345,50 +437,21 @@ export function Navbar({ onMenuOpen }: NavbarProps) {
     .slice(0, 2)
     .toUpperCase();
 
-  const firstName = (user?.full_name || "User").trim().split(/\s+/)[0];
-  const hour = new Date().getHours();
-  const greeting =
-    hour < 12 ? "Good Morning," : hour < 17 ? "Good Afternoon," : "Good Evening,";
-  const isDashboard = location.pathname === "/dashboard";
+  const roleLabel =
+    role === "admin" ? "Admin" : role === "teacher" ? "Teacher" : role === "student" ? "Student" : "User";
+
+  const avatarTint =
+    role === "admin"
+      ? "bg-[#181A33] text-white"
+      : role === "teacher"
+        ? "bg-[#5B52E5] text-white"
+        : "bg-[#E9782D] text-white";
 
   return (
-    <header ref={headerRef} className="relative z-30">
-      {isDashboard ? (
-        <div className="md:hidden flex items-center justify-between gap-3 pt-1">
-          <NavLink to="/settings" className="flex items-center gap-3 min-w-0">
-            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#5B47C5] to-[#2E1A6B] text-sm font-extrabold text-white shadow-xs">
-              {initials}
-            </div>
-            <div className="min-w-0 leading-tight">
-              <p className="text-xs text-slate-500">{greeting}</p>
-              <p className="text-base font-extrabold text-[#111B3A] truncate">{firstName}</p>
-            </div>
-          </NavLink>
-          <div className="flex items-center gap-2 shrink-0">
-            <NotificationBell />
-            <button
-              type="button"
-              onClick={() => {
-                setMobileNavOpen((prev) => !prev);
-                setMenuOpen(false);
-                onMenuOpen?.();
-              }}
-              aria-label="Open navigation menu"
-              aria-expanded={mobileNavOpen}
-              className="flex h-11 w-11 items-center justify-center rounded-full border border-[#ECEAF6] bg-white text-[#111B3A] shadow-xs hover:bg-slate-50 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5B47C5]"
-            >
-              <Menu className="h-4 w-4" />
-            </button>
-          </div>
-        </div>
-      ) : null}
-
-      <div
-        className={`${
-          isDashboard ? "hidden md:flex" : "flex"
-        } items-center justify-between gap-2 sm:gap-3 rounded-2xl border border-[#E5ECFA] bg-white/95 backdrop-blur-md px-2.5 sm:px-5 py-2 sm:py-2.5 shadow-[0_6px_24px_-6px_rgba(17,27,58,0.06)]`}
-      >
-        <div className="flex items-center gap-2 xl:gap-5 min-w-0 flex-1">
+    <header ref={headerRef} className="relative z-30 border-b border-[#E4E8F2] pb-3 sm:pb-4">
+      <div className="flex items-center justify-between gap-1.5 sm:gap-4">
+        {/* Left: Mobile menu button + Brand AssignFlow 2.0 */}
+        <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0 shrink-0">
           <button
             type="button"
             onClick={() => {
@@ -398,94 +461,61 @@ export function Navbar({ onMenuOpen }: NavbarProps) {
             }}
             aria-label="Open navigation menu"
             aria-expanded={mobileNavOpen}
-            className="flex h-11 w-11 items-center justify-center rounded-xl border border-[#E5ECFA] bg-[#F5F8FF] text-[#111B3A] lg:hidden shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3478F6]"
+            className="flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-full border border-[#E4E8F2] bg-white text-[#181A33] lg:hidden shrink-0 hover:bg-[#EEF1F8] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5B52E5]"
           >
             <Menu className="h-4 w-4" />
           </button>
 
           <NavLink
-            to="/dashboard"
-            className="flex items-center gap-1.5 sm:gap-2 min-w-0 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3478F6]"
+            to={homePath}
+            className="flex items-center gap-2 sm:gap-2.5 shrink-0 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5B52E5]"
           >
-            <svg width="26" height="26" viewBox="0 0 28 28" fill="none" xmlns="http://www.w3.org/2000/svg" className="shrink-0">
-              <path d="M14 3L4 24H9.2L14 13.5L18.8 24H24L14 3Z" fill="url(#afTopLogo1)" />
-              <path d="M10.5 18.5H19.5L17.5 22.5H8.5L10.5 18.5Z" fill="url(#afTopLogo2)" />
-              <defs>
-                <linearGradient id="afTopLogo1" x1="4" y1="3" x2="24" y2="24" gradientUnits="userSpaceOnUse">
-                  <stop stopColor="#3478F6" />
-                  <stop offset="1" stopColor="#7C3AED" />
-                </linearGradient>
-                <linearGradient id="afTopLogo2" x1="8.5" y1="18.5" x2="19.5" y2="22.5" gradientUnits="userSpaceOnUse">
-                  <stop stopColor="#60A5FA" />
-                  <stop offset="1" stopColor="#3478F6" />
-                </linearGradient>
-              </defs>
-            </svg>
-            <span className="text-[15px] sm:text-[17px] font-extrabold tracking-tight text-[#111B3A] truncate">AssignFlow</span>
-          </NavLink>
-
-          <nav className="hidden lg:flex items-center gap-1" aria-label="Primary Navigation">
-            {visiblePrimaryNav.map((item) => {
-              const Icon = item.icon;
-              return (
-                <NavLink
-                  key={item.to}
-                  to={item.to}
-                  className={({ isActive }) =>
-                    cn(
-                      "inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-[13px] font-medium transition-colors whitespace-nowrap",
-                      isActive
-                        ? "bg-[#E8F1FF] text-[#3478F6] font-semibold"
-                        : "text-slate-600 hover:bg-[#F5F8FF] hover:text-[#111B3A]"
-                    )
-                  }
-                >
-                  <Icon className="h-3.5 w-3.5 shrink-0" />
-                  <span>{item.label}</span>
-                </NavLink>
-              );
-            })}
-
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => setMoreOpen((prev) => !prev)}
-                aria-expanded={moreOpen}
-                className="inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-[13px] font-medium text-slate-600 hover:bg-[#F5F8FF] hover:text-[#111B3A] transition-colors cursor-pointer"
-              >
-                <span>More</span>
-                <ChevronDown className="h-3.5 w-3.5 opacity-75" />
-              </button>
-              {moreOpen ? (
-                <div className="af-glass-card absolute left-0 mt-2 w-48 p-1.5 shadow-xl z-40">
-                  {visibleSecondaryNav.map((item) => {
-                    const Icon = item.icon;
-                    return (
-                      <NavLink
-                        key={item.to}
-                        to={item.to}
-                        onClick={() => setMoreOpen(false)}
-                        className={({ isActive }) =>
-                          cn(
-                            "flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-medium transition-colors",
-                            isActive
-                              ? "bg-[#E8F1FF] text-[#3478F6] font-semibold"
-                              : "text-slate-700 hover:bg-[#F5F8FF]"
-                          )
-                        }
-                      >
-                        <Icon className="h-3.5 w-3.5 shrink-0" />
-                        <span>{item.label}</span>
-                      </NavLink>
-                    );
-                  })}
-                </div>
-              ) : null}
+            <div className="flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-[11px] sm:rounded-[12px] bg-[#5B52E5] text-white shadow-xs shrink-0">
+              <BookOpen className="h-4 w-4 sm:h-5 sm:w-5" strokeWidth={2.2} />
             </div>
-          </nav>
+            <div className="flex items-baseline gap-1.5">
+              <span className="font-display text-[17px] sm:text-[22px] leading-none font-bold tracking-[-0.3px] text-[#181A33]">
+                AssignFlow
+              </span>
+              <span className="hidden sm:inline-flex font-mono text-[11px] font-medium bg-[#EAE8FE] text-[#181A33] px-2 py-0.5 rounded-full">
+                2.0
+              </span>
+            </div>
+          </NavLink>
         </div>
 
-        <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+        {/* Center: Stitch Vertical-Icon-Over-Label Navigation Tiles */}
+        <nav
+          aria-label="Primary Navigation"
+          className="hidden lg:flex items-center gap-2 overflow-x-auto py-0.5"
+        >
+          {visiblePrimaryNav.map((item) => {
+            const Icon = item.icon;
+            return (
+              <NavLink
+                key={item.to}
+                to={item.to}
+                end={item.end}
+                className={({ isActive }) =>
+                  cn(
+                    "flex flex-col items-center justify-center gap-1 px-4 py-2 rounded-[12px] min-w-[84px] transition-colors duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5B52E5]",
+                    isActive
+                      ? "bg-[#5B52E5] text-white shadow-xs"
+                      : "bg-white text-[#5C6278] border border-[#E4E8F2] hover:bg-[#EEF1F8] hover:text-[#181A33]"
+                  )
+                }
+              >
+                <Icon className="h-[18px] w-[18px] shrink-0" strokeWidth={1.9} />
+                <span className="text-[12px] leading-[14px] font-medium whitespace-nowrap">
+                  {item.label}
+                </span>
+              </NavLink>
+            );
+          })}
+        </nav>
+
+        {/* Right: Utility Cluster (Search, Notifications, Profile Pill) */}
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           <button
             ref={triggerRef}
             type="button"
@@ -493,15 +523,10 @@ export function Navbar({ onMenuOpen }: NavbarProps) {
             aria-label="Open quick page navigation"
             aria-haspopup="dialog"
             aria-expanded={paletteOpen}
-            className="flex min-h-11 min-w-11 sm:min-h-0 sm:min-w-0 items-center justify-center sm:justify-start gap-2 rounded-full border border-[#E5ECFA] bg-[#F5F8FF] px-2.5 sm:px-3.5 py-2 sm:py-1.5 text-left transition-colors hover:border-[#3478F6]/50 focus-visible:outline-none focus-visible:border-[#3478F6] focus-visible:ring-3 focus-visible:ring-[#3478F6]/15 cursor-pointer sm:w-44 lg:w-48 xl:w-60"
+            title="Quick Navigation (Ctrl+K)"
+            className="flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-full border border-[#E4E8F2] bg-white text-[#181A33] hover:bg-[#EEF1F8] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5B52E5]"
           >
-            <Search className="h-3.5 w-3.5 text-slate-400 shrink-0" />
-            <span className="hidden sm:inline w-full text-xs text-slate-400 truncate">
-              Search anything...
-            </span>
-            <kbd className="hidden xl:inline-block text-[10px] font-medium text-slate-400 whitespace-nowrap">
-              Ctrl+K
-            </kbd>
+            <Search className="h-4 w-4 sm:h-[18px] sm:w-[18px]" strokeWidth={1.9} />
           </button>
 
           <NotificationBell />
@@ -515,52 +540,116 @@ export function Navbar({ onMenuOpen }: NavbarProps) {
               }}
               aria-expanded={menuOpen}
               aria-label="Open user menu"
-              className="inline-flex h-11 sm:h-9 items-center gap-1.5 rounded-full bg-[#F5F8FF] border border-[#E5ECFA] pl-1.5 pr-2 text-[#111B3A] hover:border-[#3478F6]/40 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3478F6]"
+              className="inline-flex h-9 sm:h-10 items-center gap-1.5 rounded-full border border-[#E4E8F2] bg-white p-0.5 sm:pl-1 sm:pr-2.5 text-[#181A33] hover:bg-[#EEF1F8] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5B52E5]"
             >
-              <span className="flex h-7 w-7 items-center justify-center rounded-full bg-[#3478F6] text-white text-xs font-bold">
+              <span
+                className={cn(
+                  "flex h-8 w-8 items-center justify-center rounded-full text-xs font-bold",
+                  avatarTint
+                )}
+              >
                 {initials}
               </span>
-              <ChevronDown className="h-3.5 w-3.5 text-slate-500" />
+              <ChevronDown className="hidden sm:block h-3.5 w-3.5 text-[#5C6278]" />
             </button>
 
             {menuOpen ? (
-              <div className="af-glass-card absolute right-0 mt-2 w-56 max-w-[calc(100vw-1.5rem)] p-2 shadow-xl z-40">
-                <div className="px-3 py-2 border-b border-[#E5ECFA]">
-                  <div className="text-sm font-bold text-[#111B3A] truncate">{user?.full_name}</div>
-                  <div className="text-xs text-slate-500 truncate">{user?.email}</div>
+              <div className="absolute right-0 mt-2 w-60 max-w-[calc(100vw-1.5rem)] rounded-[18px] border border-[#E4E8F2] bg-white p-2 shadow-xl z-40">
+                <div className="px-3 py-2 border-b border-[#E4E8F2]">
+                  <div className="text-sm font-semibold text-[#181A33] truncate">{user?.full_name}</div>
+                  <div className="text-xs text-[#5C6278] truncate">{user?.email}</div>
+                  <span className="mt-1.5 inline-flex items-center rounded-full bg-[#EAE8FE] px-2 py-0.5 text-[11px] font-medium text-[#5B52E5]">
+                    {roleLabel}
+                  </span>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    navigate("/settings");
-                  }}
-                  className="mt-1 flex min-h-11 sm:min-h-0 w-full items-center gap-2 rounded-lg px-3 py-2.5 sm:py-2 text-xs font-semibold text-slate-700 hover:bg-[#F5F8FF] cursor-pointer"
-                >
-                  <Settings className="h-3.5 w-3.5" />
-                  <span>Settings</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    void logout();
-                  }}
-                  className="flex min-h-11 sm:min-h-0 w-full items-center gap-2 rounded-lg px-3 py-2.5 sm:py-2 text-xs font-semibold text-red-600 hover:bg-red-50 cursor-pointer"
-                >
-                  <LogOut className="h-3.5 w-3.5" />
-                  <span>Sign Out</span>
-                </button>
+
+                <div className="py-1 space-y-0.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      navigate("/profile");
+                    }}
+                    className="flex min-h-10 sm:min-h-0 w-full items-center gap-2 rounded-[10px] px-3 py-2 text-xs font-semibold text-[#181A33] hover:bg-[#EEF1F8] cursor-pointer"
+                  >
+                    <UserRound className="h-3.5 w-3.5 text-[#5C6278]" />
+                    <span>Profile</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      navigate("/notifications");
+                    }}
+                    className="flex min-h-10 sm:min-h-0 w-full items-center gap-2 rounded-[10px] px-3 py-2 text-xs font-semibold text-[#181A33] hover:bg-[#EEF1F8] cursor-pointer"
+                  >
+                    <Bell className="h-3.5 w-3.5 text-[#5C6278]" />
+                    <span>Notifications</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      navigate("/settings");
+                    }}
+                    className="flex min-h-10 sm:min-h-0 w-full items-center gap-2 rounded-[10px] px-3 py-2 text-xs font-semibold text-[#181A33] hover:bg-[#EEF1F8] cursor-pointer"
+                  >
+                    <Settings className="h-3.5 w-3.5 text-[#5C6278]" />
+                    <span>Settings</span>
+                  </button>
+                </div>
+
+                {role === "teacher" || role === "student" ? (
+                  <div className="border-t border-[#E4E8F2] py-1 space-y-0.5">
+                    <p className="px-3 pt-1 pb-0.5 text-[10px] font-semibold uppercase tracking-wider text-[#5C6278]">
+                      Tools
+                    </p>
+                    {visibleSecondaryNav
+                      .filter((i) => !["/notifications", "/profile", "/settings"].includes(i.to))
+                      .map((item) => {
+                        const Icon = item.icon;
+                        return (
+                          <button
+                            key={item.to}
+                            type="button"
+                            onClick={() => {
+                              setMenuOpen(false);
+                              navigate(item.to);
+                            }}
+                            className="flex min-h-10 sm:min-h-0 w-full items-center gap-2 rounded-[10px] px-3 py-2 text-xs font-medium text-[#5C6278] hover:bg-[#EEF1F8] hover:text-[#181A33] cursor-pointer"
+                          >
+                            <Icon className="h-3.5 w-3.5" />
+                            <span>{item.label}</span>
+                          </button>
+                        );
+                      })}
+                  </div>
+                ) : null}
+
+                <div className="border-t border-[#E4E8F2] pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      void logout();
+                    }}
+                    className="flex min-h-10 sm:min-h-0 w-full items-center gap-2 rounded-[10px] px-3 py-2 text-xs font-semibold text-red-600 hover:bg-red-50 cursor-pointer"
+                  >
+                    <LogOut className="h-3.5 w-3.5" />
+                    <span>Sign Out</span>
+                  </button>
+                </div>
               </div>
             ) : null}
           </div>
         </div>
       </div>
 
+      {/* Collapsible Mobile / Tablet Navigation Drawer */}
       {mobileNavOpen ? (
         <nav
           aria-label="Mobile Navigation"
-          className="af-glass-card mt-2 p-2.5 lg:hidden grid grid-cols-2 sm:grid-cols-3 gap-1.5"
+          className="mt-3 rounded-[18px] border border-[#E4E8F2] bg-white p-2.5 shadow-sm lg:hidden grid grid-cols-2 sm:grid-cols-3 gap-1.5"
         >
           {[...visiblePrimaryNav, ...visibleSecondaryNav].map((item) => {
             const Icon = item.icon;
@@ -568,17 +657,18 @@ export function Navbar({ onMenuOpen }: NavbarProps) {
               <NavLink
                 key={item.to}
                 to={item.to}
+                end={item.end}
                 onClick={() => setMobileNavOpen(false)}
                 className={({ isActive }) =>
                   cn(
-                    "flex min-h-11 items-center gap-2 rounded-xl px-3 py-2.5 text-xs font-medium transition-colors",
+                    "flex min-h-11 items-center gap-2 rounded-[12px] px-3 py-2 text-xs font-medium transition-colors",
                     isActive
-                      ? "bg-[#E8F1FF] text-[#3478F6] font-semibold"
-                      : "text-slate-700 hover:bg-[#F5F8FF]"
+                      ? "bg-[#5B52E5] text-white font-semibold"
+                      : "text-[#5C6278] hover:bg-[#EEF1F8] hover:text-[#181A33]"
                   )
                 }
               >
-                <Icon className="h-3.5 w-3.5 shrink-0" />
+                <Icon className="h-4 w-4 shrink-0" />
                 <span className="truncate">{item.label}</span>
               </NavLink>
             );
@@ -586,9 +676,10 @@ export function Navbar({ onMenuOpen }: NavbarProps) {
         </nav>
       ) : null}
 
+      {/* Quick Navigation Command Palette (Ctrl+K) */}
       {paletteOpen ? (
         <div
-          className="fixed inset-0 z-50 flex items-start justify-center bg-slate-900/45 backdrop-blur-xs p-4 pt-20"
+          className="fixed inset-0 z-50 flex items-start justify-center bg-[#181A33]/40 backdrop-blur-xs p-4 pt-20"
           onClick={() => closePalette(true)}
         >
           <div
@@ -597,14 +688,14 @@ export function Navbar({ onMenuOpen }: NavbarProps) {
             aria-modal="true"
             aria-labelledby="command-palette-title"
             onKeyDown={handleDialogKeyDown}
-            className="w-full max-w-lg overflow-hidden rounded-2xl border border-[#E5ECFA] bg-white shadow-2xl"
+            className="w-full max-w-lg overflow-hidden rounded-[20px] border border-[#E4E8F2] bg-white shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <h2 id="command-palette-title" className="sr-only">
               Quick Page Navigation
             </h2>
-            <div className="flex items-center gap-2.5 border-b border-[#E5ECFA] px-4 py-3">
-              <Search className="h-4 w-4 text-slate-400 shrink-0" />
+            <div className="flex items-center gap-2.5 border-b border-[#E4E8F2] px-4 py-3">
+              <Search className="h-4 w-4 text-[#5C6278] shrink-0" />
               <input
                 ref={searchInputRef}
                 type="text"
@@ -617,13 +708,13 @@ export function Navbar({ onMenuOpen }: NavbarProps) {
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 onKeyDown={handlePaletteKeyDown}
-                className="w-full bg-transparent text-sm text-[#111B3A] placeholder:text-slate-400 outline-none"
+                className="w-full bg-transparent text-sm text-[#181A33] placeholder:text-[#5C6278]/70 outline-none"
               />
               <button
                 type="button"
                 onClick={() => closePalette(true)}
                 aria-label="Close quick navigation"
-                className="inline-flex h-11 w-11 sm:h-8 sm:w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-full text-[#5C6278] hover:bg-[#EEF1F8] hover:text-[#181A33] cursor-pointer"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -637,9 +728,9 @@ export function Navbar({ onMenuOpen }: NavbarProps) {
             >
               {filteredRoutes.length === 0 ? (
                 <div className="px-4 py-8 text-center">
-                  <p className="text-sm font-semibold text-slate-700">No matching pages found</p>
-                  <p className="mt-1 text-xs text-slate-500">
-                    Try searching for Dashboard, Assignments, Classes, or Settings.
+                  <p className="text-sm font-semibold text-[#181A33]">No matching pages found</p>
+                  <p className="mt-1 text-xs text-[#5C6278]">
+                    Try searching for Overview, Assignments, Classes, or Settings.
                   </p>
                 </div>
               ) : (
@@ -655,22 +746,26 @@ export function Navbar({ onMenuOpen }: NavbarProps) {
                       aria-selected={isActive}
                       onMouseEnter={() => setActiveIndex(idx)}
                       onClick={() => selectRoute(item.to)}
-                      className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-colors cursor-pointer ${
-                        isActive ? "bg-[#E8F1FF] text-[#111B3A]" : "text-slate-700 hover:bg-[#F5F8FF]"
-                      }`}
+                      className={cn(
+                        "flex w-full items-center gap-3 rounded-[12px] px-3 py-2.5 text-left transition-colors cursor-pointer",
+                        isActive ? "bg-[#EAE8FE] text-[#181A33]" : "text-[#5C6278] hover:bg-[#F4F6FB]"
+                      )}
                     >
                       <span
-                        className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
-                          isActive ? "bg-[#3478F6] text-white" : "bg-[#F5F8FF] text-slate-600"
-                        }`}
+                        className={cn(
+                          "flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px]",
+                          isActive ? "bg-[#5B52E5] text-white" : "bg-[#EEF1F8] text-[#5C6278]"
+                        )}
                       >
                         <Icon className="h-4 w-4" />
                       </span>
                       <div className="min-w-0 flex-1">
-                        <div className="text-sm font-semibold truncate">{item.label}</div>
-                        <div className="text-xs text-slate-500 truncate">{item.description}</div>
+                        <div className="text-sm font-semibold text-[#181A33] truncate">
+                          {item.label}
+                        </div>
+                        <div className="text-xs text-[#5C6278] truncate">{item.description}</div>
                       </div>
-                      <span className="hidden sm:inline text-[11px] font-mono text-slate-400 shrink-0">
+                      <span className="hidden sm:inline text-[11px] font-mono text-[#5C6278] shrink-0">
                         {item.to}
                       </span>
                     </button>
@@ -679,7 +774,7 @@ export function Navbar({ onMenuOpen }: NavbarProps) {
               )}
             </div>
 
-            <div className="flex items-center justify-between border-t border-[#E5ECFA] bg-[#F5F8FF]/70 px-4 py-2 text-[11px] text-slate-500">
+            <div className="flex items-center justify-between border-t border-[#E4E8F2] bg-[#F4F6FB]/75 px-4 py-2 text-[11px] text-[#5C6278]">
               <span>Navigate with ↑ ↓ and Enter</span>
               <span>Esc to close</span>
             </div>

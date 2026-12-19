@@ -1,15 +1,22 @@
 import csv
 import io
+import re
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from app.core.auth import get_current_user, require_teacher
+from app.core.auth import (
+    get_current_user,
+    is_institutional_class,
+    require_teacher,
+    verify_teacher_can_manage_class_subject,
+)
 from app.db.session import get_db
 from app.models.assignment import Assignment
-from app.models.classroom import Class, ClassEnrollment
+from app.models.classroom import Class, ClassEnrollment, Subject
+from app.models.institution import ClassSubjectTeacher
 from app.models.submission import Submission
 from app.models.user import User
 from app.services.policy_service import get_class_policy
@@ -43,11 +50,92 @@ def sanitize_csv_value(value: Any) -> str:
     return str_val
 
 
-def verify_class_access(cls: Class, user: User, db: Session):
-    """Verifies that the user has access to this class (teacher owner or enrolled student)."""
-    if user.role == "teacher":
-        if cls.teacher_id != user.id:
+def _teacher_cst_subject_ids_in_class(db: Session, class_id: int, teacher_id: int) -> set[int]:
+    return {
+        row[0]
+        for row in db.query(ClassSubjectTeacher.subject_id)
+        .filter(
+            ClassSubjectTeacher.class_id == class_id,
+            ClassSubjectTeacher.teacher_id == teacher_id,
+        )
+        .all()
+    }
+
+
+def _verify_teacher_subject_analytics_access(
+    cls: Class,
+    subject_name: str,
+    teacher: User,
+    db: Session,
+) -> None:
+    subj = (
+        db.query(Subject)
+        .filter(
+            Subject.class_id == cls.id,
+            func.lower(Subject.name) == subject_name.strip().lower(),
+        )
+        .first()
+    )
+    if is_institutional_class(cls):
+        if subj is None:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You do not teach this subject.")
+        verify_teacher_can_manage_class_subject(db, cls, subj.id, teacher.id)
+        return
+    if subj is not None:
+        verify_teacher_can_manage_class_subject(db, cls, subj.id, teacher.id)
+        return
+    if cls.teacher_id != teacher.id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You do not teach this class.")
+
+
+def _resolve_teacher_allowed_subject_ids_for_class_analytics(
+    cls: Class,
+    teacher: User,
+    db: Session,
+    subject_filter: Optional[str] = None,
+) -> tuple[Optional[set[int]], set[int]]:
+    """
+    Authorizes teacher class/subject analytics access and returns `(allowed_subject_ids, excluded_subject_ids)`:
+    - Institutional classes require at least one ClassSubjectTeacher row and restrict to `allowed_subject_ids`.
+    - Legacy classes owned by `teacher` allow legacy/unassigned subjects while excluding any subject reassigned via CST.
+    """
+    assigned_sids = _teacher_cst_subject_ids_in_class(db, cls.id, teacher.id)
+    if is_institutional_class(cls):
+        if not assigned_sids:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You do not teach this class.")
+        if subject_filter and subject_filter.strip():
+            _verify_teacher_subject_analytics_access(cls, subject_filter, teacher, db)
+        return assigned_sids, set()
+
+    if cls.teacher_id == teacher.id:
+        if subject_filter and subject_filter.strip():
+            _verify_teacher_subject_analytics_access(cls, subject_filter, teacher, db)
+        other_sids = {
+            row[0]
+            for row in db.query(ClassSubjectTeacher.subject_id)
+            .filter(
+                ClassSubjectTeacher.class_id == cls.id,
+                ClassSubjectTeacher.teacher_id != teacher.id,
+            )
+            .all()
+        }
+        return None, other_sids
+
+    if assigned_sids:
+        if subject_filter and subject_filter.strip():
+            _verify_teacher_subject_analytics_access(cls, subject_filter, teacher, db)
+        return assigned_sids, set()
+
+    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You do not teach this class.")
+
+
+def verify_class_access(cls: Class, user: User, db: Session, subject: Optional[str] = None):
+    """Verifies that the user has access to this class (assigned/owning teacher or enrolled student)."""
+    if user.role == "teacher":
+        if subject is not None:
+            _verify_teacher_subject_analytics_access(cls, subject, user, db)
+        else:
+            _resolve_teacher_allowed_subject_ids_for_class_analytics(cls, user, db)
     elif user.role == "student":
         enr = (
             db.query(ClassEnrollment)
@@ -56,6 +144,8 @@ def verify_class_access(cls: Class, user: User, db: Session):
         )
         if not enr:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You are not enrolled in this class.")
+    else:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied.")
 
 
 def compute_class_rankings(
@@ -409,7 +499,7 @@ def get_rankings(
     cls = db.query(Class).filter(Class.id == class_id).first()
     if not cls:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Class not found")
-    verify_class_access(cls, current_user, db)
+    verify_class_access(cls, current_user, db, subject=subject)
 
     return compute_class_rankings(cls, subject, db, current_user)
 
@@ -431,7 +521,7 @@ def get_leaderboard(
     cls = db.query(Class).filter(Class.id == class_id).first()
     if not cls:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Class not found")
-    verify_class_access(cls, current_user, db)
+    verify_class_access(cls, current_user, db, subject=subject)
 
     data = compute_class_rankings(cls, subject, db, current_user)
 
@@ -508,9 +598,21 @@ def get_class_overview(
     cls = db.query(Class).filter(Class.id == class_id).first()
     if not cls:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Class not found")
-    verify_class_access(cls, current_user, db)
 
     asg_query = db.query(Assignment).filter(Assignment.class_id == class_id)
+    if current_user.role == "teacher":
+        allowed_sids, excluded_sids = _resolve_teacher_allowed_subject_ids_for_class_analytics(
+            cls, current_user, db, subject_filter=subject
+        )
+        if allowed_sids is not None:
+            asg_query = asg_query.filter(Assignment.subject_id.in_(allowed_sids))
+        elif excluded_sids:
+            asg_query = asg_query.filter(
+                (Assignment.subject_id.is_(None)) | (~Assignment.subject_id.in_(excluded_sids))
+            )
+    else:
+        verify_class_access(cls, current_user, db)
+
     if subject:
         asg_query = asg_query.filter(func.lower(Assignment.subject) == subject.strip().lower())
     assignments = asg_query.order_by(Assignment.unit.asc()).all()
@@ -645,11 +747,21 @@ def get_teacher_alerts(
     teacher: User = Depends(require_teacher),
     db: Session = Depends(get_db),
 ):
-    cls = db.query(Class).filter(Class.id == class_id, Class.teacher_id == teacher.id).first()
+    cls = db.query(Class).filter(Class.id == class_id).first()
     if not cls:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Class not found or unauthorized")
 
+    allowed_sids, excluded_sids = _resolve_teacher_allowed_subject_ids_for_class_analytics(
+        cls, teacher, db, subject_filter=subject
+    )
+
     asg_query = db.query(Assignment).filter(Assignment.class_id == class_id)
+    if allowed_sids is not None:
+        asg_query = asg_query.filter(Assignment.subject_id.in_(allowed_sids))
+    elif excluded_sids:
+        asg_query = asg_query.filter(
+            (Assignment.subject_id.is_(None)) | (~Assignment.subject_id.in_(excluded_sids))
+        )
     if subject:
         asg_query = asg_query.filter(func.lower(Assignment.subject) == subject.strip().lower())
     assignments = asg_query.all()
@@ -730,6 +842,12 @@ def get_student_feedback(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    if current_user.role != "student":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied: Student access only.",
+        )
+
     query = (
         db.query(Submission)
         .join(Assignment, Submission.assignment_id == Assignment.id)
@@ -768,10 +886,11 @@ def download_summary_report_csv(
     teacher: User = Depends(require_teacher),
     db: Session = Depends(get_db),
 ):
-    cls = db.query(Class).filter(Class.id == class_id, Class.teacher_id == teacher.id).first()
+    cls = db.query(Class).filter(Class.id == class_id).first()
     if not cls:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Class not found or unauthorized")
 
+    _resolve_teacher_allowed_subject_ids_for_class_analytics(cls, teacher, db)
     overview = get_class_overview(class_id=class_id, current_user=teacher, db=db)
 
     output = io.StringIO()
@@ -826,10 +945,11 @@ def download_detailed_report_csv(
     teacher: User = Depends(require_teacher),
     db: Session = Depends(get_db),
 ):
-    cls = db.query(Class).filter(Class.id == class_id, Class.teacher_id == teacher.id).first()
+    cls = db.query(Class).filter(Class.id == class_id).first()
     if not cls:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Class not found or unauthorized")
 
+    _verify_teacher_subject_analytics_access(cls, subject, teacher, db)
     rankings_data = compute_class_rankings(cls, subject, db, teacher)
 
     output = io.StringIO()
@@ -887,7 +1007,8 @@ def download_detailed_report_csv(
         writer.writerow(row)
 
     csv_data = output.getvalue()
-    filename = f"class_{class_id}_{subject.lower()}_detailed_report.csv"
+    safe_subject = re.sub(r"[^a-zA-Z0-9_-]+", "_", subject.lower()).strip("_") or "report"
+    filename = f"class_{class_id}_{safe_subject}_detailed_report.csv"
     return Response(
         content=csv_data,
         media_type="text/csv",

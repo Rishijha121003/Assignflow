@@ -7,7 +7,12 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy.orm import Session
 from sqlalchemy import desc
 
-from app.core.auth import get_current_user, require_teacher, require_assignment_teacher
+from app.core.auth import (
+    get_current_user,
+    get_teacher_authorized_assignments_in_class,
+    require_teacher,
+    require_assignment_teacher,
+)
 from app.db.session import get_db
 from app.models.assignment import Assignment
 from app.models.classroom import Class, ClassEnrollment
@@ -194,15 +199,7 @@ def export_class_gradebook_csv(
     if not cls:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Class not found.")
 
-    if cls.teacher_id != teacher.id:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied.")
-
-    assignments = (
-        db.query(Assignment)
-        .filter(Assignment.class_id == class_id)
-        .order_by(Assignment.unit.asc(), Assignment.id.asc())
-        .all()
-    )
+    assignments = get_teacher_authorized_assignments_in_class(db, cls, teacher.id)
 
     enrollments = (
         db.query(ClassEnrollment)

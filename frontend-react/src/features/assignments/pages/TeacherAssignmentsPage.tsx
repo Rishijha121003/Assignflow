@@ -1,4 +1,5 @@
 import {
+  AlertTriangle,
   CheckCircle2,
   ClipboardCheck,
   Clock,
@@ -11,11 +12,16 @@ import {
   Send,
   Trash2,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useInRouterContext, useSearchParams, type SetURLSearchParams } from "react-router-dom";
 import { Button } from "@/components/ui/Button";
 import { Card, CardContent } from "@/components/ui/Card";
 import { Dialog } from "@/components/ui/Dialog";
 import { Badge, EmptyState, ErrorState, LoadingState } from "@/components/ui/StateFeedback";
+import {
+  useInstitutionOverview,
+  useTeachingAssignments,
+} from "@/features/institution/hooks/useInstitution";
 import { downloadAuthenticatedFile } from "@/lib/api/client";
 import {
   Table,
@@ -31,7 +37,8 @@ import {
   useDeleteAssignment,
   usePublishAssignment,
 } from "../hooks/useAssignments";
-import type { AssignmentResponse } from "../types/assignment";
+import { formatAssignmentApiError } from "../services/assignmentsApi";
+import type { AssignmentResponse, ClassOption } from "../types/assignment";
 import { AssignmentFormDialog } from "../components/AssignmentFormDialog";
 import { AssignmentSubmissionsDialog } from "../components/AssignmentSubmissionsDialog";
 
@@ -41,14 +48,33 @@ function getStatusBadgeTone(status: string): "emerald" | "amber" | "neutral" {
   return "neutral";
 }
 
-export function TeacherAssignmentsPage() {
+function parsePositiveInt(raw: string | null): number | null {
+  if (!raw || !/^\d+$/.test(raw.trim())) return null;
+  const num = Number(raw.trim());
+  return Number.isSafeInteger(num) && num > 0 ? num : null;
+}
+
+interface SubjectFilterOption {
+  value: string;
+  label: string;
+}
+
+function TeacherAssignmentsContent({
+  searchParams,
+  setSearchParams,
+}: {
+  searchParams: URLSearchParams;
+  setSearchParams?: SetURLSearchParams;
+}) {
   const assignmentsQuery = useAssignmentsList(true);
   const classesQuery = useAssignmentClasses(true);
+  const teachingAssignmentsQuery = useTeachingAssignments(true);
   const publishMutation = usePublishAssignment();
   const deleteMutation = useDeleteAssignment();
 
   const [searchTerm, setSearchTerm] = useState("");
   const [classFilter, setClassFilter] = useState("all");
+  const [subjectFilter, setSubjectFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState("all");
   const [dueFilter, setDueFilter] = useState("all");
 
@@ -57,9 +83,234 @@ export function TeacherAssignmentsPage() {
   const [submissionsTarget, setSubmissionsTarget] = useState<AssignmentResponse | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<AssignmentResponse | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [deepLinkWarning, setDeepLinkWarning] = useState<string | null>(null);
 
   const assignments = useMemo(() => assignmentsQuery.data ?? [], [assignmentsQuery.data]);
-  const classes = classesQuery.data ?? [];
+  const classes = useMemo(() => classesQuery.data ?? [], [classesQuery.data]);
+  const teachingAssignments = useMemo(
+    () => teachingAssignmentsQuery.data ?? [],
+    [teachingAssignmentsQuery.data]
+  );
+
+  const shouldCheckInstitution = Boolean(
+    !classesQuery.isLoading &&
+      !teachingAssignmentsQuery.isLoading &&
+      !classesQuery.isError &&
+      !teachingAssignmentsQuery.isError &&
+      classes.length === 0 &&
+      teachingAssignments.length === 0
+  );
+  const institutionQuery = useInstitutionOverview(shouldCheckInstitution);
+
+  const hasInstitutionalClass = useMemo(
+    () =>
+      classes.some(
+        (c) =>
+          (c.academic_unit_id !== null && c.academic_unit_id !== undefined) ||
+          c.teacher_id === null
+      ),
+    [classes]
+  );
+
+  const isInstitutionalTeacher = Boolean(
+    teachingAssignments.length > 0 ||
+      hasInstitutionalClass ||
+      (classes.length === 0 &&
+        (Boolean(institutionQuery.data?.institution) || institutionQuery.isError))
+  );
+
+  const authorizedClasses = useMemo(() => {
+    const byId = new Map<number, ClassOption>();
+    for (const cls of classes) {
+      byId.set(cls.id, cls);
+    }
+    for (const cst of teachingAssignments) {
+      if (!byId.has(cst.class_id)) {
+        byId.set(cst.class_id, {
+          id: cst.class_id,
+          name: cst.class_name ?? `Class #${cst.class_id}`,
+          description: null,
+          join_code: "",
+          teacher_id: null,
+          teacher_name: null,
+          semester_id: null,
+          academic_unit_id: 1,
+          student_count: 0,
+          assignment_count: 0,
+        });
+      }
+    }
+    return Array.from(byId.values());
+  }, [classes, teachingAssignments]);
+
+  const authorizedSubjectOptions = useMemo<SubjectFilterOption[]>(() => {
+    if (teachingAssignments.length > 0 || isInstitutionalTeacher) {
+      const relevant =
+        classFilter === "all"
+          ? teachingAssignments
+          : teachingAssignments.filter((t) => String(t.class_id) === classFilter);
+      const nameCounts = new Map<string, number>();
+      const seenIds = new Set<number>();
+      for (const item of relevant) {
+        if (!seenIds.has(item.subject_id)) {
+          seenIds.add(item.subject_id);
+          const nameKey = (item.subject_name ?? "").toLowerCase();
+          nameCounts.set(nameKey, (nameCounts.get(nameKey) ?? 0) + 1);
+        }
+      }
+      const options: SubjectFilterOption[] = [];
+      const emitted = new Set<number>();
+      for (const item of relevant) {
+        if (emitted.has(item.subject_id)) continue;
+        emitted.add(item.subject_id);
+        const baseName = item.subject_name ?? `Subject #${item.subject_id}`;
+        const hasDup = (nameCounts.get(baseName.toLowerCase()) ?? 0) > 1;
+        options.push({
+          value: `id:${item.subject_id}`,
+          label:
+            hasDup && classFilter === "all" && item.class_name
+              ? `${baseName} (${item.class_name})`
+              : baseName,
+        });
+      }
+      return options;
+    }
+
+    const byKey = new Map<string, string>();
+    for (const a of assignments) {
+      if (classFilter !== "all" && String(a.class_id ?? "") !== classFilter) {
+        continue;
+      }
+      if (a.subject_id !== null && a.subject_id !== undefined) {
+        byKey.set(`id:${a.subject_id}`, a.subject);
+      } else if (a.subject?.trim()) {
+        byKey.set(`name:${a.subject.trim().toLowerCase()}`, a.subject.trim());
+      }
+    }
+    return Array.from(byKey.entries()).map(([value, label]) => ({ value, label }));
+  }, [teachingAssignments, isInstitutionalTeacher, classFilter, assignments]);
+
+  const rawClassParam = searchParams.get("class_id");
+  const rawSubjectParam = searchParams.get("subject_id");
+  const filtersReady =
+    !classesQuery.isLoading &&
+    !teachingAssignmentsQuery.isLoading &&
+    (teachingAssignments.length > 0 || isInstitutionalTeacher || !assignmentsQuery.isLoading);
+
+  useEffect(() => {
+    if (!filtersReady) return;
+    if (rawClassParam === null && rawSubjectParam === null) {
+      setClassFilter("all");
+      setSubjectFilter("all");
+      setDeepLinkWarning(null);
+      return;
+    }
+
+    const warnings: string[] = [];
+    let resolvedClass = "all";
+    if (rawClassParam !== null && rawClassParam.trim() !== "") {
+      const parsedClass = parsePositiveInt(rawClassParam);
+      if (parsedClass !== null && authorizedClasses.some((c) => c.id === parsedClass)) {
+        resolvedClass = String(parsedClass);
+      } else {
+        warnings.push("Requested class filter is invalid or not assigned to you.");
+      }
+    }
+
+    let resolvedSubject = "all";
+    if (rawSubjectParam !== null && rawSubjectParam.trim() !== "") {
+      const parsedSubject = parsePositiveInt(rawSubjectParam);
+      if (parsedSubject === null) {
+        warnings.push("Requested subject filter is invalid or not assigned to you.");
+      } else if (teachingAssignments.length > 0 || isInstitutionalTeacher) {
+        const match = teachingAssignments.find(
+          (t) =>
+            t.subject_id === parsedSubject &&
+            (resolvedClass === "all" || String(t.class_id) === resolvedClass)
+        );
+        if (match) {
+          resolvedSubject = `id:${parsedSubject}`;
+        } else {
+          warnings.push("Requested subject filter is invalid or not assigned to you.");
+        }
+      } else {
+        const legacyMatch = assignments.some(
+          (a) =>
+            a.subject_id === parsedSubject &&
+            (resolvedClass === "all" || String(a.class_id ?? "") === resolvedClass)
+        );
+        if (legacyMatch) {
+          resolvedSubject = `id:${parsedSubject}`;
+        } else {
+          warnings.push("Requested subject filter was not found.");
+        }
+      }
+    }
+
+    setClassFilter(resolvedClass);
+    setSubjectFilter(resolvedSubject);
+    setDeepLinkWarning(warnings.length > 0 ? warnings.join(" ") : null);
+  }, [
+    filtersReady,
+    rawClassParam,
+    rawSubjectParam,
+    authorizedClasses,
+    teachingAssignments,
+    isInstitutionalTeacher,
+    assignments,
+  ]);
+
+  const syncUrlParams = (nextClass: string, nextSubject: string) => {
+    if (!setSearchParams) return;
+    const next = new URLSearchParams(searchParams);
+    if (nextClass !== "all") {
+      next.set("class_id", nextClass);
+    } else {
+      next.delete("class_id");
+    }
+    if (nextSubject.startsWith("id:")) {
+      next.set("subject_id", nextSubject.slice(3));
+    } else {
+      next.delete("subject_id");
+    }
+    setSearchParams(next, { replace: true });
+  };
+
+  const handleClassFilterChange = (nextClass: string) => {
+    setDeepLinkWarning(null);
+    setClassFilter(nextClass);
+    let nextSubject = subjectFilter;
+    if (nextSubject.startsWith("id:") && nextClass !== "all") {
+      const subId = Number(nextSubject.slice(3));
+      const stillValid =
+        teachingAssignments.length > 0 || isInstitutionalTeacher
+          ? teachingAssignments.some(
+              (t) => String(t.class_id) === nextClass && t.subject_id === subId
+            )
+          : assignments.some(
+              (a) => String(a.class_id ?? "") === nextClass && a.subject_id === subId
+            );
+      if (!stillValid) {
+        nextSubject = "all";
+        setSubjectFilter("all");
+      }
+    } else if (nextSubject.startsWith("name:") && nextClass !== "all") {
+      nextSubject = "all";
+      setSubjectFilter("all");
+    }
+    syncUrlParams(nextClass, nextSubject);
+  };
+
+  const handleSubjectFilterChange = (nextSubject: string) => {
+    setDeepLinkWarning(null);
+    setSubjectFilter(nextSubject);
+    syncUrlParams(classFilter, nextSubject);
+  };
+
+  const canCreateAssignments =
+    !isInstitutionalTeacher ||
+    teachingAssignments.length > 0 ||
+    classes.some((c) => c.academic_unit_id == null && c.teacher_id != null);
 
   const stats = useMemo(() => {
     const now = Date.now();
@@ -82,6 +333,13 @@ export function TeacherAssignmentsPage() {
       if (classFilter !== "all" && String(a.class_id ?? "") !== classFilter) {
         return false;
       }
+      if (subjectFilter !== "all") {
+        if (subjectFilter.startsWith("id:")) {
+          if (a.subject_id !== Number(subjectFilter.slice(3))) return false;
+        } else if (subjectFilter.startsWith("name:")) {
+          if (a.subject.trim().toLowerCase() !== subjectFilter.slice(5)) return false;
+        }
+      }
       if (statusFilter !== "all" && a.status !== statusFilter) {
         return false;
       }
@@ -93,14 +351,14 @@ export function TeacherAssignmentsPage() {
       }
       return true;
     });
-  }, [assignments, searchTerm, classFilter, statusFilter, dueFilter]);
+  }, [assignments, searchTerm, classFilter, subjectFilter, statusFilter, dueFilter]);
 
   const handlePublish = async (assignment: AssignmentResponse) => {
     setActionError(null);
     try {
       await publishMutation.mutateAsync(assignment.id);
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : "Unable to publish assignment.");
+      setActionError(formatAssignmentApiError(err, "Unable to publish assignment."));
     }
   };
 
@@ -111,89 +369,122 @@ export function TeacherAssignmentsPage() {
       await deleteMutation.mutateAsync(deleteTarget.id);
       setDeleteTarget(null);
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : "Unable to delete assignment.");
+      setActionError(formatAssignmentApiError(err, "Unable to delete assignment."));
     }
   };
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
+          <h1 className="font-display text-[22px] sm:text-[26px] font-bold tracking-[-0.3px] text-[#181A33]">
             Assignments
           </h1>
-          <p className="text-sm text-slate-500 mt-1">
-            Create, publish, and grade coursework across your classes.
+          <p className="text-sm text-[#5C6278] mt-0.5">
+            {isInstitutionalTeacher
+              ? "Create, publish, and grade coursework within your assigned class–subject pairs."
+              : "Create, publish, and grade coursework across your classes."}
           </p>
-          <div className="h-[3px] w-9 rounded-full bg-[#3478F6] mt-2.5" />
         </div>
-        <Button
-          variant="primary"
-          onClick={() => {
-            setEditingAssignment(null);
-            setFormOpen(true);
-          }}
-        >
-          <FilePlus2 className="h-4 w-4" />
-          Create Assignment
-        </Button>
+        {canCreateAssignments ? (
+          <Button
+            variant="primary"
+            onClick={() => {
+              setEditingAssignment(null);
+              setFormOpen(true);
+            }}
+          >
+            <FilePlus2 className="h-4 w-4" />
+            Create Assignment
+          </Button>
+        ) : null}
       </div>
 
       <section className="grid grid-cols-2 lg:grid-cols-4 gap-4" aria-label="Assignment Overview">
-        <Card className="p-4">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-slate-500">Total Assignments</span>
-            <Layers className="h-4 w-4 text-blue-600" />
+        <div className="rounded-[18px] border border-[#E4E8F2] bg-[#EAE8FE] p-4 flex items-center justify-between">
+          <div>
+            <span className="text-[12px] font-medium text-[#5C6278]">Total Assignments</span>
+            <div className="font-display text-[28px] font-bold text-[#181A33] tabular-nums mt-0.5">
+              {stats.total}
+            </div>
           </div>
-          <div className="text-2xl font-extrabold text-slate-900 mt-2">{stats.total}</div>
-        </Card>
-        <Card className="p-4">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-slate-500">Published / Active</span>
-            <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+          <span className="flex h-10 w-10 items-center justify-center rounded-[12px] bg-white text-[#5B52E5]">
+            <Layers className="h-5 w-5" />
+          </span>
+        </div>
+        <div className="rounded-[18px] border border-[#E4E8F2] bg-[#E0F7E6] p-4 flex items-center justify-between">
+          <div>
+            <span className="text-[12px] font-medium text-[#5C6278]">Published / Active</span>
+            <div className="font-display text-[28px] font-bold text-[#116530] tabular-nums mt-0.5">
+              {stats.published}
+            </div>
           </div>
-          <div className="text-2xl font-extrabold text-slate-900 mt-2">{stats.published}</div>
-        </Card>
-        <Card className="p-4">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-slate-500">With Submissions</span>
-            <ClipboardCheck className="h-4 w-4 text-amber-600" />
+          <span className="flex h-10 w-10 items-center justify-center rounded-[12px] bg-white text-[#116530]">
+            <CheckCircle2 className="h-5 w-5" />
+          </span>
+        </div>
+        <div className="rounded-[18px] border border-[#E4E8F2] bg-[#FCE9DC] p-4 flex items-center justify-between">
+          <div>
+            <span className="text-[12px] font-medium text-[#5C6278]">With Submissions</span>
+            <div className="font-display text-[28px] font-bold text-[#181A33] tabular-nums mt-0.5">
+              {stats.pendingEval}
+            </div>
           </div>
-          <div className="text-2xl font-extrabold text-slate-900 mt-2">{stats.pendingEval}</div>
-        </Card>
-        <Card className="p-4">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-slate-500">Past Due / Closed</span>
-            <Clock className="h-4 w-4 text-slate-600" />
+          <span className="flex h-10 w-10 items-center justify-center rounded-[12px] bg-white text-[#E9782D]">
+            <ClipboardCheck className="h-5 w-5" />
+          </span>
+        </div>
+        <div className="rounded-[18px] border border-[#E4E8F2] bg-[#E1F2FE] p-4 flex items-center justify-between">
+          <div>
+            <span className="text-[12px] font-medium text-[#5C6278]">Past Due / Closed</span>
+            <div className="font-display text-[28px] font-bold text-[#181A33] tabular-nums mt-0.5">
+              {stats.completed}
+            </div>
           </div>
-          <div className="text-2xl font-extrabold text-slate-900 mt-2">{stats.completed}</div>
-        </Card>
+          <span className="flex h-10 w-10 items-center justify-center rounded-[12px] bg-white text-[#4A80E8]">
+            <Clock className="h-5 w-5" />
+          </span>
+        </div>
       </section>
 
-      <Card className="p-4">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+      <Card className="p-3.5 sm:p-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
           <div className="relative">
-            <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <Search className="h-4 w-4 text-[#5C6278] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               placeholder="Search by title or subject..."
               aria-label="Search assignments"
-              className="h-11 sm:h-10 w-full rounded-[10px] border border-slate-200 bg-white pl-9 pr-3 text-base sm:text-sm text-slate-900 placeholder:text-slate-400 outline-none focus:border-[#3478F6]"
+              className="h-10 w-full rounded-full border border-[#E4E8F2] bg-[#F4F6FB] pl-9 pr-3.5 text-sm text-[#181A33] placeholder:text-[#5C6278]/70 outline-none focus:bg-white focus:border-[#5B52E5]"
             />
           </div>
 
           <select
             aria-label="Filter by class"
             value={classFilter}
-            onChange={(e) => setClassFilter(e.target.value)}
-            className="h-11 sm:h-10 rounded-[10px] border border-slate-200 bg-white px-3 text-base sm:text-sm text-slate-700 outline-none focus:border-[#3478F6]"
+            onChange={(e) => handleClassFilterChange(e.target.value)}
+            className="h-10 rounded-full border border-[#E4E8F2] bg-white px-3.5 text-sm text-[#181A33] outline-none focus:border-[#5B52E5]"
           >
             <option value="all">All Classes</option>
-            {classes.map((cls) => (
+            {authorizedClasses.map((cls) => (
               <option key={cls.id} value={String(cls.id)}>
                 {cls.name}
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label="Filter by subject"
+            value={subjectFilter}
+            onChange={(e) => handleSubjectFilterChange(e.target.value)}
+            className="h-10 rounded-full border border-[#E4E8F2] bg-white px-3.5 text-sm text-[#181A33] outline-none focus:border-[#5B52E5]"
+          >
+            <option value="all">All Subjects</option>
+            {authorizedSubjectOptions.map((sub) => (
+              <option key={sub.value} value={sub.value}>
+                {sub.label}
               </option>
             ))}
           </select>
@@ -202,7 +493,7 @@ export function TeacherAssignmentsPage() {
             aria-label="Filter by status"
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
-            className="h-11 sm:h-10 rounded-[10px] border border-slate-200 bg-white px-3 text-base sm:text-sm text-slate-700 outline-none focus:border-[#3478F6]"
+            className="h-10 rounded-full border border-[#E4E8F2] bg-white px-3.5 text-sm text-[#181A33] outline-none focus:border-[#5B52E5]"
           >
             <option value="all">All Statuses</option>
             <option value="active">Active</option>
@@ -214,7 +505,7 @@ export function TeacherAssignmentsPage() {
             aria-label="Filter by due date"
             value={dueFilter}
             onChange={(e) => setDueFilter(e.target.value)}
-            className="h-11 sm:h-10 rounded-[10px] border border-slate-200 bg-white px-3 text-base sm:text-sm text-slate-700 outline-none focus:border-[#3478F6]"
+            className="h-10 rounded-full border border-[#E4E8F2] bg-white px-3.5 text-sm text-[#181A33] outline-none focus:border-[#5B52E5]"
           >
             <option value="all">Any Due Date</option>
             <option value="upcoming">Upcoming</option>
@@ -223,8 +514,30 @@ export function TeacherAssignmentsPage() {
         </div>
       </Card>
 
+      {deepLinkWarning ? (
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs font-medium text-amber-800"
+        >
+          <span className="inline-flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4 shrink-0" />
+            {deepLinkWarning}
+          </span>
+          <button
+            type="button"
+            onClick={() => setDeepLinkWarning(null)}
+            className="font-semibold text-amber-900 hover:underline cursor-pointer"
+          >
+            Dismiss
+          </button>
+        </div>
+      ) : null}
+
       {actionError ? (
-        <div className="rounded-xl border border-red-200 bg-red-50/90 px-4 py-2.5 text-xs font-medium text-red-700">
+        <div
+          role="alert"
+          className="rounded-xl border border-red-200 bg-red-50/90 px-4 py-2.5 text-xs font-medium text-red-700"
+        >
           {actionError}
         </div>
       ) : null}
@@ -235,19 +548,28 @@ export function TeacherAssignmentsPage() {
             <LoadingState message="Loading assignments..." />
           ) : assignmentsQuery.isError ? (
             <ErrorState
-              message={assignmentsQuery.error.message}
+              message={formatAssignmentApiError(
+                assignmentsQuery.error,
+                "Unable to load assignments."
+              )}
               onRetry={() => void assignmentsQuery.refetch()}
             />
           ) : filteredAssignments.length === 0 ? (
             <EmptyState
-              title="No matching assignments"
+              title={
+                isInstitutionalTeacher && !canCreateAssignments && assignments.length === 0
+                  ? "No assigned subjects yet"
+                  : "No matching assignments"
+              }
               description={
                 assignments.length === 0
-                  ? "Create your first assignment to get started."
+                  ? isInstitutionalTeacher && !canCreateAssignments
+                    ? "An institution administrator must assign a class and subject to you before you can create assignments."
+                    : "Create your first assignment to get started."
                   : "Try adjusting your search or filter criteria."
               }
               action={
-                assignments.length === 0 ? (
+                assignments.length === 0 && canCreateAssignments ? (
                   <Button
                     variant="primary"
                     size="sm"
@@ -294,7 +616,7 @@ export function TeacherAssignmentsPage() {
                                     item.file_name || `assignment_${item.id}.pdf`
                                   ).catch((err) =>
                                     setActionError(
-                                      err instanceof Error ? err.message : "Failed to download PDF."
+                                      formatAssignmentApiError(err, "Failed to download PDF.")
                                     )
                                   );
                                 }}
@@ -417,7 +739,7 @@ export function TeacherAssignmentsPage() {
                               item.file_name || `assignment_${item.id}.pdf`
                             ).catch((err) =>
                               setActionError(
-                                err instanceof Error ? err.message : "Failed to download PDF."
+                                formatAssignmentApiError(err, "Failed to download PDF.")
                               )
                             );
                           }}
@@ -465,7 +787,11 @@ export function TeacherAssignmentsPage() {
       <AssignmentFormDialog
         open={formOpen}
         onClose={() => setFormOpen(false)}
-        classes={classes}
+        classes={authorizedClasses}
+        teachingAssignments={teachingAssignments}
+        isInstitutionalTeacher={isInstitutionalTeacher}
+        defaultClassId={classFilter !== "all" ? classFilter : undefined}
+        defaultSubjectId={subjectFilter.startsWith("id:") ? subjectFilter.slice(3) : undefined}
         editingAssignment={editingAssignment}
       />
 
@@ -495,4 +821,20 @@ export function TeacherAssignmentsPage() {
       </Dialog>
     </div>
   );
+}
+
+function TeacherAssignmentsWithRouter() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  return <TeacherAssignmentsContent searchParams={searchParams} setSearchParams={setSearchParams} />;
+}
+
+export function TeacherAssignmentsPage() {
+  const inRouter = useInRouterContext();
+  if (inRouter) {
+    return <TeacherAssignmentsWithRouter />;
+  }
+  const fallbackParams = new URLSearchParams(
+    typeof window !== "undefined" ? window.location.search : ""
+  );
+  return <TeacherAssignmentsContent searchParams={fallbackParams} />;
 }

@@ -5,7 +5,12 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 from sqlalchemy import desc
 
-from app.core.auth import get_current_user, require_teacher, require_assignment_teacher
+from app.core.auth import (
+    get_current_user,
+    get_teacher_authorized_assignments_in_class,
+    require_teacher,
+    require_assignment_teacher,
+)
 from app.db.session import get_db
 from app.models.assignment import Assignment
 from app.models.classroom import Class
@@ -193,14 +198,21 @@ def get_quick_sign_grid_endpoint(
     if not cls:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Class not found.")
 
-    if cls.teacher_id != teacher.id:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied.")
+    allowed_assignments = get_teacher_authorized_assignments_in_class(db, cls, teacher.id)
+    allowed_assignment_ids = [a.id for a in allowed_assignments]
+
+    if assignment_id is not None and assignment_id not in allowed_assignment_ids:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied: You do not have permission to view this assignment.",
+        )
 
     data = get_quick_sign_grid_data(
         db=db,
         class_id=class_id,
         assignment_id=assignment_id,
         status_filter=status_filter,
+        allowed_assignment_ids=allowed_assignment_ids,
     )
     return [QuickSignItem(**d) for d in data]
 

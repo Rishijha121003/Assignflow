@@ -1,11 +1,45 @@
 import { lazy, Suspense, type ReactNode } from 'react'
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { AppLayout } from '@/components/layout/AppLayout'
 import { RouteErrorBoundary } from '@/components/ui/RouteErrorBoundary'
 import { LoadingState } from '@/components/ui/StateFeedback'
 import { AuthPage } from '@/features/auth/AuthPage'
+import { ActivateAccountPage } from '@/features/auth/ActivateAccountPage'
+import { ForgotPasswordPage } from '@/features/auth/ForgotPasswordPage'
 import { ProtectedRoute } from '@/features/auth/ProtectedRoute'
+import { ResetPasswordPage } from '@/features/auth/ResetPasswordPage'
+import { getRoleHomePath } from '@/features/auth/roleUtils'
+import { useAuth } from '@/features/auth/useAuth'
+import {
+  canRoleAccessNotificationRoute,
+  resolveNotificationRoute,
+} from '@/features/notifications/types/notification'
 
+const AdminOverviewPage = lazy(() =>
+  import('@/features/institution/pages/AdminOverviewPage').then((m) => ({
+    default: m.AdminOverviewPage,
+  })),
+)
+const AdminUnitsPage = lazy(() =>
+  import('@/features/institution/pages/AdminUnitsPage').then((m) => ({
+    default: m.AdminUnitsPage,
+  })),
+)
+const AdminTeachersPage = lazy(() =>
+  import('@/features/institution/pages/AdminTeachersPage').then((m) => ({
+    default: m.AdminTeachersPage,
+  })),
+)
+const AdminSemestersPage = lazy(() =>
+  import('@/features/institution/pages/AdminSemestersPage').then((m) => ({
+    default: m.AdminSemestersPage,
+  })),
+)
+const AdminClassesPage = lazy(() =>
+  import('@/features/institution/pages/AdminClassesPage').then((m) => ({
+    default: m.AdminClassesPage,
+  })),
+)
 const DashboardPage = lazy(() =>
   import('@/features/dashboard/DashboardPage').then((m) => ({ default: m.DashboardPage })),
 )
@@ -23,6 +57,26 @@ const AssignmentsPage = lazy(() =>
 const SubmissionsPage = lazy(() =>
   import('@/features/submissions/pages/SubmissionsPage').then((m) => ({
     default: m.SubmissionsPage,
+  })),
+)
+const TeacherGradingPage = lazy(() =>
+  import('@/features/submissions/pages/TeacherGradingPage').then((m) => ({
+    default: m.TeacherGradingPage,
+  })),
+)
+const StudentGradesFeedbackPage = lazy(() =>
+  import('@/features/submissions/pages/StudentGradesFeedbackPage').then((m) => ({
+    default: m.StudentGradesFeedbackPage,
+  })),
+)
+const NotificationsPage = lazy(() =>
+  import('@/features/notifications/pages/NotificationsPage').then((m) => ({
+    default: m.NotificationsPage,
+  })),
+)
+const ProfilePage = lazy(() =>
+  import('@/features/settings/pages/ProfilePage').then((m) => ({
+    default: m.ProfilePage,
   })),
 )
 const QuickSignPage = lazy(() =>
@@ -68,11 +122,38 @@ function LazyRoute({ children }: { children: ReactNode }) {
   )
 }
 
-export function AppRouter() {
+function RoleHomeRedirect() {
+  const { status, user } = useAuth()
+  const location = useLocation()
+
+  if (status === 'checking') {
+    return (
+      <div className="min-h-screen flex items-center justify-center p-4">
+        <LoadingState message="Checking your session..." />
+      </div>
+    )
+  }
+
+  if (status === 'authenticated' && user) {
+    if (location.pathname === '/' && location.hash) {
+      const hashTarget = resolveNotificationRoute(location.hash)
+      if (hashTarget && canRoleAccessNotificationRoute(user.role, hashTarget)) {
+        return <Navigate to={hashTarget} replace />
+      }
+    }
+    return <Navigate to={getRoleHomePath(user.role)} replace />
+  }
+
+  return <Navigate to="/login" replace />
+}
+
+export function AppRoutes() {
   return (
-    <BrowserRouter>
-      <Routes>
+    <Routes>
         <Route path="/login" element={<AuthPage />} />
+        <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+        <Route path="/reset-password" element={<ResetPasswordPage />} />
+        <Route path="/activate" element={<ActivateAccountPage />} />
         <Route
           path="/privacy"
           element={
@@ -97,13 +178,65 @@ export function AppRouter() {
             </ProtectedRoute>
           }
         >
-          <Route index element={<Navigate to="/dashboard" replace />} />
+          <Route index element={<RoleHomeRedirect />} />
+          <Route
+            path="/admin"
+            element={
+              <ProtectedRoute allowedRoles={['admin']}>
+                <LazyRoute>
+                  <AdminOverviewPage />
+                </LazyRoute>
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/admin/units"
+            element={
+              <ProtectedRoute allowedRoles={['admin']}>
+                <LazyRoute>
+                  <AdminUnitsPage />
+                </LazyRoute>
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/admin/teachers"
+            element={
+              <ProtectedRoute allowedRoles={['admin']}>
+                <LazyRoute>
+                  <AdminTeachersPage />
+                </LazyRoute>
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/admin/semesters"
+            element={
+              <ProtectedRoute allowedRoles={['admin']}>
+                <LazyRoute>
+                  <AdminSemestersPage />
+                </LazyRoute>
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/admin/classes"
+            element={
+              <ProtectedRoute allowedRoles={['admin']}>
+                <LazyRoute>
+                  <AdminClassesPage />
+                </LazyRoute>
+              </ProtectedRoute>
+            }
+          />
           <Route
             path="/dashboard"
             element={
-              <LazyRoute>
-                <DashboardPage />
-              </LazyRoute>
+              <ProtectedRoute allowedRoles={['teacher', 'student']}>
+                <LazyRoute>
+                  <DashboardPage />
+                </LazyRoute>
+              </ProtectedRoute>
             }
           />
 
@@ -120,24 +253,66 @@ export function AppRouter() {
           <Route
             path="/classes"
             element={
-              <LazyRoute>
-                <ClassesPage />
-              </LazyRoute>
+              <ProtectedRoute allowedRoles={['teacher', 'student']}>
+                <LazyRoute>
+                  <ClassesPage />
+                </LazyRoute>
+              </ProtectedRoute>
             }
           />
           <Route
             path="/assignments"
             element={
-              <LazyRoute>
-                <AssignmentsPage />
-              </LazyRoute>
+              <ProtectedRoute allowedRoles={['teacher', 'student']}>
+                <LazyRoute>
+                  <AssignmentsPage />
+                </LazyRoute>
+              </ProtectedRoute>
             }
           />
           <Route
             path="/submissions"
             element={
+              <ProtectedRoute allowedRoles={['teacher', 'student']}>
+                <LazyRoute>
+                  <SubmissionsPage />
+                </LazyRoute>
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/grading"
+            element={
+              <ProtectedRoute allowedRoles={['teacher']}>
+                <LazyRoute>
+                  <TeacherGradingPage />
+                </LazyRoute>
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/grades"
+            element={
+              <ProtectedRoute allowedRoles={['student']}>
+                <LazyRoute>
+                  <StudentGradesFeedbackPage />
+                </LazyRoute>
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/notifications"
+            element={
               <LazyRoute>
-                <SubmissionsPage />
+                <NotificationsPage />
+              </LazyRoute>
+            }
+          />
+          <Route
+            path="/profile"
+            element={
+              <LazyRoute>
+                <ProfilePage />
               </LazyRoute>
             }
           />
@@ -154,9 +329,11 @@ export function AppRouter() {
           <Route
             path="/resources"
             element={
-              <LazyRoute>
-                <ResourcesPage />
-              </LazyRoute>
+              <ProtectedRoute allowedRoles={['teacher', 'student']}>
+                <LazyRoute>
+                  <ResourcesPage />
+                </LazyRoute>
+              </ProtectedRoute>
             }
           />
           <Route
@@ -172,17 +349,21 @@ export function AppRouter() {
           <Route
             path="/analytics"
             element={
-              <LazyRoute>
-                <AnalyticsPage />
-              </LazyRoute>
+              <ProtectedRoute allowedRoles={['teacher', 'student']}>
+                <LazyRoute>
+                  <AnalyticsPage />
+                </LazyRoute>
+              </ProtectedRoute>
             }
           />
           <Route
             path="/calendar"
             element={
-              <LazyRoute>
-                <CalendarPage />
-              </LazyRoute>
+              <ProtectedRoute allowedRoles={['teacher', 'student']}>
+                <LazyRoute>
+                  <CalendarPage />
+                </LazyRoute>
+              </ProtectedRoute>
             }
           />
           <Route
@@ -195,8 +376,15 @@ export function AppRouter() {
           />
         </Route>
 
-        <Route path="*" element={<Navigate to="/dashboard" replace />} />
+        <Route path="*" element={<RoleHomeRedirect />} />
       </Routes>
+  )
+}
+
+export function AppRouter() {
+  return (
+    <BrowserRouter>
+      <AppRoutes />
     </BrowserRouter>
   )
 }

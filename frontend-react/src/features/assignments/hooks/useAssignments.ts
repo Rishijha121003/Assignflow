@@ -1,4 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { institutionKeys } from "@/features/institution/hooks/useInstitution";
+import { ApiError } from "@/lib/api/client";
 import {
   createAssignment,
   deleteAssignment,
@@ -76,6 +78,15 @@ export function useEffectivePolicy(assignmentId: number | null, enabled: boolean
   });
 }
 
+function invalidateRevokedAssignmentQueries(qc: ReturnType<typeof useQueryClient>, err: unknown) {
+  if (err instanceof ApiError && (err.status === 403 || err.status === 404)) {
+    void qc.invalidateQueries({ queryKey: ["assignments"] });
+    void qc.invalidateQueries({ queryKey: ["assignment-classes"] });
+    void qc.invalidateQueries({ queryKey: institutionKeys.teachingAssignments });
+    void qc.invalidateQueries({ queryKey: ["dashboard"] });
+  }
+}
+
 export function useCreateAssignment() {
   const qc = useQueryClient();
   return useMutation({
@@ -83,7 +94,9 @@ export function useCreateAssignment() {
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["assignments"] });
       void qc.invalidateQueries({ queryKey: ["dashboard"] });
+      void qc.invalidateQueries({ queryKey: ["classes"] });
     },
+    onError: (err) => invalidateRevokedAssignmentQueries(qc, err),
   });
 }
 
@@ -95,7 +108,9 @@ export function useUpdateAssignment() {
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["assignments"] });
       void qc.invalidateQueries({ queryKey: ["dashboard"] });
+      void qc.invalidateQueries({ queryKey: ["classes"] });
     },
+    onError: (err) => invalidateRevokedAssignmentQueries(qc, err),
   });
 }
 
@@ -107,6 +122,7 @@ export function usePublishAssignment() {
       void qc.invalidateQueries({ queryKey: ["assignments"] });
       void qc.invalidateQueries({ queryKey: ["dashboard"] });
     },
+    onError: (err) => invalidateRevokedAssignmentQueries(qc, err),
   });
 }
 
@@ -117,7 +133,9 @@ export function useDeleteAssignment() {
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["assignments"] });
       void qc.invalidateQueries({ queryKey: ["dashboard"] });
+      void qc.invalidateQueries({ queryKey: ["classes"] });
     },
+    onError: (err) => invalidateRevokedAssignmentQueries(qc, err),
   });
 }
 

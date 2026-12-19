@@ -13,7 +13,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(
     return (
       <div className="flex flex-col gap-1.5">
         {label ? (
-          <label htmlFor={inputId} className="text-xs font-semibold text-[#111B3A]">
+          <label htmlFor={inputId} className="text-xs font-semibold text-[#181A33]">
             {label}
           </label>
         ) : null}
@@ -23,10 +23,10 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(
           aria-invalid={Boolean(error) || undefined}
           aria-describedby={error && errorId ? errorId : undefined}
           className={cn(
-            "h-11 sm:h-10 w-full rounded-[10px] border bg-white px-3.5 text-base sm:text-sm text-[#111B3A] placeholder:text-slate-400 outline-none transition-shadow",
+            "h-11 sm:h-10 w-full rounded-[12px] border bg-[#F4F6FB]/70 px-3.5 text-base sm:text-sm text-[#181A33] placeholder:text-[#5C6278]/70 outline-none transition-all focus:bg-white",
             error
               ? "border-red-400 focus:ring-3 focus:ring-red-500/20"
-              : "border-[#E5ECFA] focus:border-[#3478F6] focus:ring-3 focus:ring-[#3478F6]/20",
+              : "border-[#E4E8F2] focus:border-[#5B52E5] focus:ring-3 focus:ring-[#5B52E5]/15",
             className
           )}
           {...props}
@@ -42,4 +42,3 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(
 );
 
 Input.displayName = "Input";
-

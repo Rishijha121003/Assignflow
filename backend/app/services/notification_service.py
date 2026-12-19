@@ -25,18 +25,31 @@ def get_or_create_preferences(db: Session, user_id: int) -> NotificationPreferen
     return pref
 
 
-def send_email_safe(recipient_email: str, subject: str, body_text: str) -> bool:
+def send_email_safe(
+    recipient_email: str,
+    subject: str,
+    body_text: str,
+    *,
+    sensitive: bool = False,
+) -> bool:
     """
     Safely sends an email using SMTP if configured.
     If unconfigured or if connection fails, logs warning without crashing the request.
+    When sensitive=True, message contents are never logged to avoid leaking secrets/tokens.
     """
     if not settings.SMTP_HOST or not settings.SMTP_HOST.strip():
-        logger.info(
-            "SMTP is unconfigured (SMTP_HOST is empty). Simulated email to %s: [%s] %s",
-            recipient_email,
-            subject,
-            body_text,
-        )
+        if sensitive:
+            logger.info(
+                "SMTP is unconfigured (SMTP_HOST is empty). Suppressed sensitive email body for subject [%s].",
+                subject,
+            )
+        else:
+            logger.info(
+                "SMTP is unconfigured (SMTP_HOST is empty). Simulated email to %s: [%s] %s",
+                recipient_email,
+                subject,
+                body_text,
+            )
         return False
 
     try:

@@ -14,6 +14,14 @@ interface FilePreviewDialogProps {
   onClose: () => void;
 }
 
+function normalizeMimeType(contentType: string): string {
+  return contentType.split(";")[0]?.trim().toLowerCase() ?? "";
+}
+
+function isSafeRasterImageMime(mime: string): boolean {
+  return mime.startsWith("image/") && mime !== "image/svg+xml";
+}
+
 export function FilePreviewDialog({
   open,
   title,
@@ -79,7 +87,10 @@ export function FilePreviewDialog({
     };
   }, [open, previewUrl, reloadKey]);
 
-  const isHtmlPreview = preview?.contentType.toLowerCase().includes("text/html") ?? false;
+  const normalizedMime = preview ? normalizeMimeType(preview.contentType) : "";
+  const isPdfPreview = normalizedMime === "application/pdf";
+  const isRasterImagePreview = isSafeRasterImageMime(normalizedMime);
+  const allowNewTab = isPdfPreview || isRasterImagePreview;
 
   const handleDownload = async () => {
     if (!downloadUrl) return;
@@ -138,18 +149,22 @@ export function FilePreviewDialog({
         <div className="flex-1 min-h-0 flex flex-col gap-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200/80 bg-slate-50/90 px-3 py-2">
             <span className="text-xs text-slate-600">
-              Having trouble viewing inline? Open in a new tab or download.
+              {allowNewTab
+                ? "Having trouble viewing inline? Open in a new tab or download."
+                : "Sandboxed preview (active scripts disabled)."}
             </span>
             <div className="flex flex-wrap items-center gap-2">
-              <a
-                href={preview.objectUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex min-h-11 sm:min-h-8 items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3478F6]"
-              >
-                <ExternalLink className="h-3.5 w-3.5" />
-                Open in New Tab
-              </a>
+              {allowNewTab ? (
+                <a
+                  href={preview.objectUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex min-h-11 sm:min-h-8 items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3478F6]"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  Open in New Tab
+                </a>
+              ) : null}
               {downloadUrl ? (
                 <Button
                   type="button"
@@ -171,17 +186,25 @@ export function FilePreviewDialog({
             </p>
           ) : null}
 
-          {isHtmlPreview ? (
+          {isPdfPreview ? (
             <iframe
               src={preview.objectUrl}
               title={title}
-              sandbox=""
               className="w-full flex-1 min-h-0 h-full rounded-xl border border-slate-200 bg-white"
             />
+          ) : isRasterImagePreview ? (
+            <div className="flex-1 min-h-0 flex items-center justify-center overflow-auto rounded-xl border border-slate-200 bg-white p-2">
+              <img
+                src={preview.objectUrl}
+                alt={title}
+                className="max-h-full max-w-full object-contain"
+              />
+            </div>
           ) : (
             <iframe
               src={preview.objectUrl}
               title={title}
+              sandbox=""
               className="w-full flex-1 min-h-0 h-full rounded-xl border border-slate-200 bg-white"
             />
           )}

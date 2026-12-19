@@ -37,7 +37,14 @@ class Semester(Base):
     teacher_id = Column(
         Integer,
         ForeignKey("assignflow.users.id", ondelete="CASCADE"),
-        nullable=False,
+        nullable=True,
+        index=True,
+    )
+
+    academic_unit_id = Column(
+        Integer,
+        ForeignKey("assignflow.academic_units.id", ondelete="SET NULL"),
+        nullable=True,
         index=True,
     )
 
@@ -61,6 +68,7 @@ class Semester(Base):
     # Relationships
     teacher = relationship("User", foreign_keys=[teacher_id], backref="owned_semesters")
     finalized_by = relationship("User", foreign_keys=[finalized_by_id])
+    academic_unit = relationship("AcademicUnit", back_populates="semesters")
     classes = relationship("Class", back_populates="semester")
 
     def __repr__(self) -> str:

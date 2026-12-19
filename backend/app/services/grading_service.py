@@ -7,6 +7,7 @@ from sqlalchemy import desc
 from app.models.assignment import Assignment
 from app.models.submission import Submission
 from app.models.submission_version import Grade, GradeReleaseEvent
+from app.services.notification_service import create_notification
 from app.services.policy_service import resolve_effective_policy
 
 logger = logging.getLogger("assignflow.grading")
@@ -95,6 +96,7 @@ def evaluate_submission(
     sub.submission_status = "GRADED"
 
     # 4. Handle Draft vs Immediate Release
+    should_notify_release = False
     if is_draft:
         sub.grading_status = "DRAFT"
         sub.status = "graded"
@@ -117,12 +119,27 @@ def evaluate_submission(
             )
             db.add(release_event)
             sub.released_at = now
+            should_notify_release = True
         sub.published_grade_id = grade.id
         sub.grading_status = "RELEASED"
         sub.status = "released"
 
+    assignment_title = assignment.title if assignment else "Assignment"
+    student_id = sub.student_id
+
     db.commit()
     db.refresh(grade)
+
+    if should_notify_release:
+        create_notification(
+            db=db,
+            user_id=student_id,
+            title="Grade Released",
+            message=f"Your grade for '{assignment_title}' is now released: {grade.score}/{grade.max_marks}.",
+            notif_type="grade_released",
+            link="/#assignments",
+        )
+
     return grade
 
 
@@ -137,6 +154,8 @@ def release_grades_for_assignment(
     Creates GradeReleaseEvent audit ledger entries and links published_grade_id.
     """
     now = datetime.now(timezone.utc)
+    assignment = db.query(Assignment).filter(Assignment.id == assignment_id).first()
+    assignment_title = assignment.title if assignment else "Assignment"
 
     query = (
         db.query(Submission)
@@ -152,6 +171,7 @@ def release_grades_for_assignment(
 
     submissions = query.all()
     released_count = 0
+    notifications_to_send: list[tuple[int, float, float]] = []
 
     for sub in submissions:
         # Find authoritative grade
@@ -188,8 +208,20 @@ def release_grades_for_assignment(
         sub.status = "released"
         sub.released_at = now
         released_count += 1
+        notifications_to_send.append((sub.student_id, float(grade.score), float(grade.max_marks)))
 
     db.commit()
+
+    for student_id, score, max_marks in notifications_to_send:
+        create_notification(
+            db=db,
+            user_id=student_id,
+            title="Grade Released",
+            message=f"Your grade for '{assignment_title}' is now released: {score}/{max_marks}.",
+            notif_type="grade_released",
+            link="/#assignments",
+        )
+
     return released_count
 
 

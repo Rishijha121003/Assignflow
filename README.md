@@ -8,14 +8,14 @@
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-14%2B-336791?logo=postgresql&logoColor=white)](https://www.postgresql.org/)
 [![SQLAlchemy](https://img.shields.io/badge/SQLAlchemy-2.0%2B-red)](https://www.sqlalchemy.org/)
 [![React](https://img.shields.io/badge/Frontend-React%2019%20%7C%20TypeScript%20%7C%20Vite-61DAFB?logo=react&logoColor=black)](https://react.dev/)
-[![Version](https://img.shields.io/badge/Version-1.0.0-blue)](https://img.shields.io/badge/Version-1.0.0-blue)
-[![Tests](https://img.shields.io/badge/Tests-227%20Backend%20%2B%2031%20Frontend%20Passed-brightgreen?logo=pytest&logoColor=white)](https://docs.pytest.org/)
+[![Version](https://img.shields.io/badge/Version-2.0.0-blue)](https://img.shields.io/badge/Version-2.0.0-blue)
+[![Tests](https://img.shields.io/badge/Tests-318%20Backend%20%2B%2098%20Frontend%20Passed-brightgreen?logo=pytest&logoColor=white)](https://docs.pytest.org/)
 
 ---
 
 ## Overview
 
-> **Project Scope:** AssignFlow `v1.0.0` is a **portfolio and placement demonstration project** showcasing full-stack software engineering, cloud deployment, and security practices. It is not presented as an officially adopted institutional production system.
+> **Project Scope:** AssignFlow `v2.0.0` is a **portfolio and placement demonstration project** showcasing full-stack software engineering, cloud deployment, and security practices. It is not presented as an officially adopted institutional production system.
 
 In collegiate academic environments, coursework distribution and grading workflows are frequently fragmented across disparate email threads, cloud drives, and generic forms. Instructors struggle with downloading dozens of student files, managing offline evaluation rubrics, and accidentally leaking preliminary scores to students. Meanwhile, students encounter confusing deadlines, ambiguous submission statuses, and inconsistent feedback channels.
 

@@ -3,10 +3,16 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from app.core.auth import get_current_user, require_teacher, require_student
+from app.core.auth import (
+    get_current_user,
+    is_institutional_class,
+    require_student,
+    require_teacher,
+)
 from app.db.session import get_db
 from app.models.classroom import Class, ClassEnrollment, Subject, generate_join_code
 from app.models.assignment import Assignment
+from app.models.institution import ClassSubjectTeacher
 from app.models.user import User
 from app.schemas.classroom import (
     ClassCreate,
@@ -40,6 +46,7 @@ def serialize_class(cls: Class, db: Session) -> ClassResponse:
         teacher_name=teacher_name,
         semester_id=cls.semester_id,
         semester_name=semester_name,
+        academic_unit_id=cls.academic_unit_id,
         student_count=student_count,
         assignment_count=assignment_count,
         created_at=cls.created_at,
@@ -126,11 +133,23 @@ def list_classes(
     - If Student: returns classes the student is enrolled in, optionally filtered by semester_id.
     """
     if current_user.role == "teacher":
-        query = db.query(Class).filter(Class.teacher_id == current_user.id)
+        cst_class_ids = [
+            row[0]
+            for row in db.query(ClassSubjectTeacher.class_id)
+            .filter(ClassSubjectTeacher.teacher_id == current_user.id)
+            .distinct()
+            .all()
+        ]
+        if cst_class_ids:
+            query = db.query(Class).filter(
+                (Class.teacher_id == current_user.id) | (Class.id.in_(cst_class_ids))
+            )
+        else:
+            query = db.query(Class).filter(Class.teacher_id == current_user.id)
         if semester_id is not None:
             query = query.filter(Class.semester_id == semester_id)
         classes = query.order_by(Class.created_at.desc()).all()
-    else:
+    elif current_user.role == "student":
         # Student enrolled classes
         query = (
             db.query(Class)
@@ -140,6 +159,11 @@ def list_classes(
         if semester_id is not None:
             query = query.filter(Class.semester_id == semester_id)
         classes = query.order_by(ClassEnrollment.enrolled_at.desc()).all()
+    else:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied.",
+        )
 
     return [serialize_class(c, db) for c in classes]
 
@@ -156,7 +180,7 @@ def get_class(
 ):
     """
     Retrieves class details:
-    - Teachers can only view classes they own.
+    - Teachers can only view classes they own or have a subject assignment in.
     - Students can only view classes they have enrolled in.
     """
     cls = db.query(Class).filter(Class.id == id).first()
@@ -167,12 +191,21 @@ def get_class(
         )
 
     if current_user.role == "teacher":
-        if cls.teacher_id != current_user.id:
+        has_cst = (
+            db.query(ClassSubjectTeacher.id)
+            .filter(
+                ClassSubjectTeacher.class_id == id,
+                ClassSubjectTeacher.teacher_id == current_user.id,
+            )
+            .first()
+            is not None
+        )
+        if cls.teacher_id != current_user.id and not has_cst:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Access denied: You do not own this class.",
             )
-    else:
+    elif current_user.role == "student":
         # Verify student enrollment
         enrollment = (
             db.query(ClassEnrollment)
@@ -187,6 +220,11 @@ def get_class(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Access denied: You are not enrolled in this class.",
             )
+    else:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied.",
+        )
 
     return serialize_class(cls, db)
 
@@ -352,7 +390,16 @@ def list_class_students(
             detail=f"Class with ID {id} not found.",
         )
 
-    if cls.teacher_id != teacher.id:
+    has_cst = (
+        db.query(ClassSubjectTeacher.id)
+        .filter(
+            ClassSubjectTeacher.class_id == id,
+            ClassSubjectTeacher.teacher_id == teacher.id,
+        )
+        .first()
+        is not None
+    )
+    if cls.teacher_id != teacher.id and not has_cst:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Access denied: You can only view students for classes you own.",
@@ -403,12 +450,57 @@ def list_class_subjects(
         )
 
     if current_user.role == "teacher":
-        if cls.teacher_id != current_user.id:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Access denied: You do not own this class.",
+        assigned_sids = {
+            row[0]
+            for row in db.query(ClassSubjectTeacher.subject_id)
+            .filter(
+                ClassSubjectTeacher.class_id == id,
+                ClassSubjectTeacher.teacher_id == current_user.id,
             )
-    else:
+            .all()
+        }
+        if is_institutional_class(cls):
+            if not assigned_sids:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Access denied: You do not own this class.",
+                )
+            subjects = (
+                db.query(Subject)
+                .filter(Subject.class_id == id, Subject.id.in_(assigned_sids))
+                .order_by(Subject.id.asc())
+                .all()
+            )
+            return subjects
+
+        if cls.teacher_id == current_user.id:
+            other_sids = {
+                row[0]
+                for row in db.query(ClassSubjectTeacher.subject_id)
+                .filter(
+                    ClassSubjectTeacher.class_id == id,
+                    ClassSubjectTeacher.teacher_id != current_user.id,
+                )
+                .all()
+            }
+            query = db.query(Subject).filter(Subject.class_id == id)
+            if other_sids:
+                query = query.filter(~Subject.id.in_(other_sids))
+            return query.order_by(Subject.id.asc()).all()
+
+        if assigned_sids:
+            return (
+                db.query(Subject)
+                .filter(Subject.class_id == id, Subject.id.in_(assigned_sids))
+                .order_by(Subject.id.asc())
+                .all()
+            )
+
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied: You do not own this class.",
+        )
+    elif current_user.role == "student":
         enrollment = (
             db.query(ClassEnrollment)
             .filter(
@@ -422,6 +514,11 @@ def list_class_subjects(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Access denied: You are not enrolled in this class.",
             )
+    else:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied.",
+        )
 
     subjects = db.query(Subject).filter(Subject.class_id == id).order_by(Subject.id.asc()).all()
     return subjects

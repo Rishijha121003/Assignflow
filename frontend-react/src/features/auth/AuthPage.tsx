@@ -1,13 +1,24 @@
 import { zodResolver } from "@hookform/resolvers/zod";
-import { AnimatePresence, MotionConfig, motion, type Variants } from "framer-motion";
-import { BookOpen, ChevronDown, ChevronLeft, Eye, EyeOff, GraduationCap } from "lucide-react";
-import { useEffect, useState } from "react";
+import { AnimatePresence, MotionConfig, motion } from "framer-motion";
+import {
+  ArrowRight,
+  Hash,
+  Lock,
+  Mail,
+  ShieldCheck,
+  UserRound,
+} from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, Navigate, useNavigate } from "react-router-dom";
 import { z } from "zod";
-import authWave from "@/assets/auth-wave.jpg";
-import mobileWelcomeImg from "@/assets/mobile-welcome.jpg";
 import { ApiError } from "@/lib/api/client";
+import { API_ENDPOINTS } from "@/lib/api/endpoints";
+import { MfaChallengeRequiredError, verifyMfaLogin } from "./authApi";
+import { AuthBrandLogo } from "./components/AuthBrandLogo";
+import { AuthIllustrationPanel } from "./components/AuthIllustrationPanel";
+import { AuthInput } from "./components/AuthInput";
+import { getRoleHomePath } from "./roleUtils";
 import { useAuth } from "./useAuth";
 
 const loginSchema = z.object({
@@ -19,811 +30,525 @@ const registerSchema = z.object({
   full_name: z.string().min(2, "Full name must be at least 2 characters.").max(150),
   email: z.string().email("Enter a valid email address."),
   password: z.string().min(6, "Password must be at least 6 characters.").max(128),
-  role: z.enum(["student", "teacher"]),
+  roll_number: z.string().trim().max(64).optional(),
 });
 
 type LoginFormValues = z.infer<typeof loginSchema>;
 type RegisterFormValues = z.infer<typeof registerSchema>;
 
-const SPLIT_EASE = [0.22, 1, 0.36, 1] as const;
+const FADE_DURATION_S = 0.18;
+const SWITCH_LOCK_MS = 540;
 
-const SPLIT_TRANSITION = {
-  duration: 0.62,
-  ease: SPLIT_EASE,
-};
-
-const MOBILE_PANEL_TRANSITION = {
-  duration: 0.32,
-  ease: SPLIT_EASE,
-};
-
-const PILL_TRANSITION = {
-  duration: 0.28,
-  ease: SPLIT_EASE,
-};
-
-const formContainerVariants: Variants = {
-  hidden: { opacity: 0 },
-  visible: {
-    opacity: 1,
-    transition: {
-      staggerChildren: 0.045,
-      delayChildren: 0.06,
-    },
-  },
-};
-
-const formItemVariants: Variants = {
-  hidden: { opacity: 0, y: 8 },
-  visible: {
-    opacity: 1,
-    y: 0,
-    transition: {
-      duration: 0.34,
-      ease: SPLIT_EASE,
-    },
-  },
-};
-
-function useIsDesktop() {
-  const [isDesktop, setIsDesktop] = useState(() =>
+function usePrefersReducedMotion(): boolean {
+  const [reduced, setReduced] = useState<boolean>(() =>
     typeof window !== "undefined" && typeof window.matchMedia === "function"
-      ? window.matchMedia("(min-width: 1024px)").matches
-      : true
+      ? window.matchMedia("(prefers-reduced-motion: reduce)").matches
+      : false
   );
 
   useEffect(() => {
     if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
       return;
     }
-    const mq = window.matchMedia("(min-width: 1024px)");
-    const onChange = (e: MediaQueryListEvent) => setIsDesktop(e.matches);
-    mq.addEventListener("change", onChange);
-    return () => mq.removeEventListener("change", onChange);
+    const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
+    setReduced(mq.matches);
+    const onChange = (e: MediaQueryListEvent) => setReduced(e.matches);
+    mq.addEventListener?.("change", onChange);
+    return () => mq.removeEventListener?.("change", onChange);
   }, []);
 
-  return isDesktop;
-}
-
-function AssignFlowLogoMark() {
-  return (
-    <span className="inline-flex items-center gap-2">
-      <svg
-        width="28"
-        height="28"
-        viewBox="0 0 32 32"
-        fill="none"
-        aria-hidden="true"
-        className="shrink-0"
-      >
-        <rect width="32" height="32" rx="8" fill="#1B4D6B" />
-        <path
-          d="M6 21C10 17.5 13.5 23 18 19.5C21.5 16.8 24 18 26 16.5"
-          stroke="#A8C9E8"
-          strokeWidth="2.4"
-          strokeLinecap="round"
-        />
-        <path
-          d="M11 15.5L16 8.5L21 15.5"
-          stroke="#FFFFFF"
-          strokeWidth="2.4"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-        <path
-          d="M13 13.5H19"
-          stroke="#E5B869"
-          strokeWidth="2.2"
-          strokeLinecap="round"
-        />
-      </svg>
-      <span className="af-auth-display text-[16px] font-extrabold tracking-[-0.025em] text-[#1B4D6B]">
-        AssignFlow
-      </span>
-    </span>
-  );
+  return reduced;
 }
 
 export function AuthPage() {
-  const [mode, setMode] = useState<"register" | "login">("register");
+  const { status, user, login, register: registerUser, refreshSession, sessionExpired } = useAuth();
+  const prefersReducedMotion = usePrefersReducedMotion();
+
+  const [mode, setMode] = useState<"login" | "register">("login");
+  const [isSwitching, setIsSwitching] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
-  const [showRegisterPassword, setShowRegisterPassword] = useState(false);
-  const [showLoginPassword, setShowLoginPassword] = useState(false);
-  const { login, register: registerUser, sessionExpired } = useAuth();
-  const [showMobileWelcome, setShowMobileWelcome] = useState(() => !sessionExpired);
+  const [studentVerificationRequired, setStudentVerificationRequired] = useState(false);
+  const [mfaChallengeToken, setMfaChallengeToken] = useState<string | null>(null);
+  const [mfaCode, setMfaCode] = useState("");
+  const [mfaSubmitting, setMfaSubmitting] = useState(false);
+  const switchTimerRef = useRef<number | null>(null);
   const navigate = useNavigate();
-  const isDesktop = useIsDesktop();
+
+  const clearSwitchTimer = useCallback(() => {
+    if (switchTimerRef.current !== null) {
+      window.clearTimeout(switchTimerRef.current);
+      switchTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      clearSwitchTimer();
+    };
+  }, [clearSwitchTimer]);
 
   useEffect(() => {
     if (sessionExpired) {
-      setShowMobileWelcome(false);
+      clearSwitchTimer();
+      setIsSwitching(false);
+      setMode("login");
     }
-  }, [sessionExpired]);
+  }, [sessionExpired, clearSwitchTimer]);
 
+  useEffect(() => {
+    let cancelled = false;
+    fetch(API_ENDPOINTS.auth.config, { method: "GET", credentials: "omit" })
+      .then(async (res) => {
+        if (!res.ok) return;
+        const payload = (await res.json().catch(() => null)) as {
+          student_verification_required?: unknown;
+        } | null;
+        if (cancelled || !payload) return;
+        if (typeof payload.student_verification_required === "boolean") {
+          setStudentVerificationRequired(payload.student_verification_required);
+        }
+      })
+      .catch(() => {
+        // Optional capability probe; backend still enforces student verification strictly
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Preserve entered credentials when switching between Login and Create Account
   const loginForm = useForm<LoginFormValues>({
     resolver: zodResolver(loginSchema),
     defaultValues: { email: "", password: "" },
+    shouldUnregister: false,
   });
 
   const registerForm = useForm<RegisterFormValues>({
     resolver: zodResolver(registerSchema),
-    defaultValues: { full_name: "", email: "", password: "", role: "student" },
+    defaultValues: { full_name: "", email: "", password: "", roll_number: "" },
+    shouldUnregister: false,
   });
 
-  const selectedRole = registerForm.watch("role");
+  const switchMode = useCallback(
+    (nextMode: "login" | "register") => {
+      if (isSwitching || nextMode === mode) return;
+      setServerError(null);
 
-  const switchMode = (nextMode: "register" | "login") => {
-    if (nextMode === mode) return;
-    setServerError(null);
-    setMode(nextMode);
-  };
+      if (prefersReducedMotion) {
+        setMode(nextMode);
+        return;
+      }
+
+      clearSwitchTimer();
+      setIsSwitching(true);
+      setMode(nextMode);
+      switchTimerRef.current = window.setTimeout(() => {
+        setIsSwitching(false);
+        switchTimerRef.current = null;
+      }, SWITCH_LOCK_MS);
+    },
+    [isSwitching, mode, prefersReducedMotion, clearSwitchTimer]
+  );
 
   const onLoginSubmit = async (values: LoginFormValues) => {
     setServerError(null);
     try {
-      await login(values);
-      navigate("/dashboard", { replace: true });
+      const signedInUser = await login(values);
+      navigate(getRoleHomePath(signedInUser.role), { replace: true });
     } catch (err) {
+      if (err instanceof MfaChallengeRequiredError) {
+        setMfaChallengeToken(err.challengeToken);
+        setMfaCode("");
+        return;
+      }
       setServerError(err instanceof ApiError ? err.message : "Unable to sign in.");
+    }
+  };
+
+  const onMfaSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!mfaChallengeToken) return;
+    setServerError(null);
+    const trimmed = mfaCode.trim();
+    if (!trimmed) {
+      setServerError("Enter your 6-digit authenticator code or recovery code.");
+      return;
+    }
+    setMfaSubmitting(true);
+    try {
+      const res = await verifyMfaLogin({
+        challenge_token: mfaChallengeToken,
+        code: trimmed,
+      });
+      setMfaChallengeToken(null);
+      setMfaCode("");
+      await refreshSession();
+      if (res.user) {
+        navigate(getRoleHomePath(res.user.role), { replace: true });
+      }
+    } catch (err) {
+      setServerError(err instanceof ApiError ? err.message : "Invalid verification code.");
+    } finally {
+      setMfaSubmitting(false);
     }
   };
 
   const onRegisterSubmit = async (values: RegisterFormValues) => {
     setServerError(null);
+    const trimmedRoll = values.roll_number?.trim();
+    const payload = {
+      full_name: values.full_name,
+      email: values.email,
+      password: values.password,
+      role: "student" as const,
+      ...(trimmedRoll ? { roll_number: trimmedRoll } : {}),
+    };
     try {
-      await registerUser(values);
-      navigate("/dashboard", { replace: true });
+      const registeredUser = await registerUser(payload);
+      navigate(getRoleHomePath(registeredUser.role), { replace: true });
     } catch (err) {
       setServerError(err instanceof ApiError ? err.message : "Unable to create account.");
     }
   };
 
+  if (status === "authenticated" && user) {
+    return <Navigate to={getRoleHomePath(user.role)} replace />;
+  }
+
   const isRegister = mode === "register";
-  const isLogin = mode === "login";
+  const duration = prefersReducedMotion ? 0 : FADE_DURATION_S;
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="af-auth-font relative min-h-screen w-full antialiased bg-gradient-to-br from-[#DCE8F8] via-[#E6EFFA] to-[#D4E3F6] flex flex-col items-center justify-center p-4 sm:p-6 lg:p-8 overflow-hidden">
-        {/* Outer Wave Backdrop Illustrations */}
-        <div aria-hidden="true" className="pointer-events-none fixed inset-0 overflow-hidden">
-          {/* Top-left layered wave */}
-          <motion.svg
-            animate={{ x: isRegister ? 0 : -18, y: isRegister ? 0 : 8 }}
-            transition={{ duration: 0.9, ease: SPLIT_EASE }}
-            viewBox="0 0 600 320"
-            fill="none"
-            className="absolute -top-8 -left-16 w-[440px] sm:w-[560px] opacity-35"
-          >
-            <path
-              d="M0,0 L560,0 C470,95 390,75 310,145 C235,210 140,185 0,275 Z"
-              fill="#A8C9E8"
-            />
-            <path
-              d="M0,0 L430,0 C360,72 285,62 220,118 C155,172 80,152 0,210 Z"
-              fill="#5D8AA8"
-              fillOpacity="0.45"
-            />
-          </motion.svg>
+      <div className="relative min-h-screen w-full overflow-x-clip bg-gradient-to-br from-[#F2EEFF] via-[#F7F6FF] to-[#E6F2FF] flex items-center justify-center p-4 sm:p-6 lg:p-8">
+        {/* Soft ambient pastel blobs behind card */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed -top-32 -left-24 h-96 w-96 rounded-full bg-[#C4B5FD]/30 blur-3xl"
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed -bottom-32 -right-24 h-[420px] w-[420px] rounded-full bg-[#BAE6FD]/35 blur-3xl"
+        />
 
-          {/* Top-right subtle crest */}
-          <motion.svg
-            animate={{ x: isRegister ? 0 : 16, y: isRegister ? 0 : -8 }}
-            transition={{ duration: 0.9, ease: SPLIT_EASE }}
-            viewBox="0 0 420 260"
-            fill="none"
-            className="absolute -top-6 -right-12 w-[300px] sm:w-[380px] opacity-30"
-          >
-            <path
-              d="M420,0 L80,0 C150,70 210,120 300,145 C365,163 395,195 420,240 Z"
-              fill="#B8CFE5"
-            />
-            <circle cx="295" cy="115" r="10" fill="#FFFFFF" fillOpacity="0.7" />
-            <circle cx="268" cy="102" r="5" fill="#FFFFFF" fillOpacity="0.6" />
-          </motion.svg>
-
-          {/* Bottom full-width sweeping ocean waves */}
-          <motion.svg
-            animate={{ x: isRegister ? -12 : 12 }}
-            transition={{ duration: 1.1, ease: SPLIT_EASE }}
-            viewBox="0 0 1440 260"
-            fill="none"
-            preserveAspectRatio="none"
-            className="absolute -bottom-2 inset-x-0 w-[104%] -left-[2%] h-[160px] sm:h-[220px]"
-          >
-            <path
-              d="M0,150 C180,90 340,210 540,155 C740,100 920,35 1120,105 C1270,155 1370,115 1440,85 L1440,260 L0,260 Z"
-              fill="#A8C9E8"
-              fillOpacity="0.55"
-            />
-            <path
-              d="M0,190 C220,135 410,235 640,185 C860,138 1060,90 1260,150 C1350,178 1405,165 1440,145 L1440,260 L0,260 Z"
-              fill="#3B6E8C"
-              fillOpacity="0.28"
-            />
-            <path
-              d="M0,222 C260,185 480,250 740,215 C980,182 1210,165 1440,205 L1440,260 L0,260 Z"
-              fill="#1B4D6B"
-              fillOpacity="0.22"
-            />
-          </motion.svg>
-        </div>
-
-        <AnimatePresence initial={false}>
-          {showMobileWelcome ? (
-            <motion.div
-              key="mobile-welcome-shutter"
-              initial={{ height: 0 }}
-              animate={{ height: "100dvh" }}
-              exit={{ height: 0 }}
-              transition={{ duration: 0.62, ease: [0.22, 1, 0.36, 1] }}
-              className="md:hidden fixed inset-x-0 top-0 z-30 w-full bg-[#F5F4FB] overflow-hidden shadow-[0_24px_60px_-8px_rgba(46,26,107,0.35)]"
-            >
-              <div className="h-[100dvh] w-full px-6 pt-12 pb-10 flex flex-col justify-between text-center">
-              <div className="flex justify-center">
-                <span className="inline-flex items-center gap-2.5">
-                  <svg
-                    width="32"
-                    height="32"
-                    viewBox="0 0 32 32"
-                    fill="none"
-                    aria-hidden="true"
-                    className="shrink-0"
-                  >
-                    <rect width="32" height="32" rx="9" fill="#2E1A6B" />
-                    <path
-                      d="M6 21C10 17.5 13.5 23 18 19.5C21.5 16.8 24 18 26 16.5"
-                      stroke="#C4B5FD"
-                      strokeWidth="2.4"
-                      strokeLinecap="round"
-                    />
-                    <path
-                      d="M11 15.5L16 8.5L21 15.5"
-                      stroke="#FFFFFF"
-                      strokeWidth="2.4"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
-                    <path
-                      d="M13 13.5H19"
-                      stroke="#E5B869"
-                      strokeWidth="2.2"
-                      strokeLinecap="round"
-                    />
-                  </svg>
-                  <span className="af-auth-display text-xl font-extrabold tracking-tight text-[#111B3A]">
-                    Assign<span className="text-[#6D55B5]">Flow</span>
-                  </span>
-                </span>
-              </div>
-
-              <div className="my-auto py-4 flex items-center justify-center">
-                <img
-                  src={mobileWelcomeImg}
-                  alt="AssignFlow academic workspace"
-                  className="w-full max-w-[300px] max-h-[38dvh] object-contain mix-blend-multiply select-none"
-                />
-              </div>
-
-              <div className="space-y-6">
-                <div className="space-y-2.5">
-                  <h2 className="af-auth-display text-[32px] font-extrabold tracking-tight text-[#111B3A] leading-[1.12]">
-                    Assignments,
-                    <br />
-                    Simplified.
-                  </h2>
-                  <p className="text-[13px] text-slate-600 leading-relaxed max-w-[280px] mx-auto">
-                    One platform to manage classes, submissions and academic progress.
-                  </p>
-                </div>
-
-                <div className="space-y-2.5">
-                  <button
-                    type="button"
-                    onClick={() => setShowMobileWelcome(false)}
-                    className="w-full min-h-13 rounded-full bg-[#2E1A6B] px-6 text-base font-semibold text-white shadow-[0_12px_28px_-8px_rgba(46,26,107,0.45)] hover:bg-[#231354] active:scale-[0.98] transition-all cursor-pointer"
-                  >
-                    Get Started
-                  </button>
-                  <div className="flex justify-center text-[#2E1A6B]/75" aria-hidden="true">
-                    <ChevronDown className="h-4 w-4" />
-                  </div>
-                </div>
-              </div>
-              </div>
-              {/* Bottom Rolling Shutter Cylinder Bar */}
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-x-0 bottom-0 h-3.5 bg-gradient-to-b from-[#ECE9FA] via-[#D8D2F2] to-[#B9AFDF] border-t border-white/80 shadow-[0_6px_18px_rgba(46,26,107,0.28)] flex items-center justify-center"
-              >
-                <span className="h-1 w-12 rounded-full bg-[#2E1A6B]/25" />
-              </div>
-            </motion.div>
-          ) : null}
-        </AnimatePresence>
-
-        <motion.div
+        {/* Centered Split-Screen Card */}
+        <div
           id="auth-form-card"
-          initial={{ opacity: 0, y: 14, scale: 0.99 }}
-          animate={{ opacity: 1, y: 0, scale: 1 }}
-          transition={{ duration: 0.48, ease: SPLIT_EASE }}
-          className="relative z-10 w-full max-w-[540px] lg:max-w-[960px] lg:min-h-[580px] rounded-2xl bg-[#F4F7FA] shadow-[0_28px_70px_-18px_rgba(27,77,107,0.22)] overflow-hidden flex flex-col lg:grid lg:grid-cols-2"
+          data-auth-mode={mode}
+          data-switching={isSwitching ? "true" : "false"}
+          className="relative z-10 w-full max-w-[500px] lg:max-w-[1080px] lg:h-[704px] rounded-[26px] border border-white/90 bg-white shadow-[0_32px_80px_-24px_rgba(91,82,229,0.22)] overflow-hidden flex flex-col"
         >
-          {/* Mobile Header & Segmented Switcher */}
-          <header className="lg:hidden px-4 sm:px-6 pt-4 pb-3.5 flex flex-wrap items-center justify-between gap-2.5 border-b border-slate-200/70 bg-[#F4F7FA]">
-            <div className="flex items-center gap-2 min-w-0">
-              <button
-                type="button"
-                onClick={() => setShowMobileWelcome(true)}
-                aria-label="Back to welcome"
-                className="md:hidden flex h-10 w-10 -ml-1 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-200/60 cursor-pointer"
-              >
-                <ChevronLeft className="h-4 w-4" />
-              </button>
-              <AssignFlowLogoMark />
-            </div>
+          {/* Mobile & Tablet Compact Header */}
+          <AuthIllustrationPanel compact />
 
-            <div
-              className="relative grid grid-cols-2 rounded-lg bg-[#E3ECF5] p-1 shrink-0"
-              role="tablist"
-              aria-label="Authentication mode"
-            >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={isRegister}
-                onClick={() => switchMode("register")}
-                className={`relative z-10 min-h-11 sm:min-h-0 rounded-md px-3 sm:px-3.5 py-2 sm:py-1.5 text-xs font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3B6E8C] ${
-                  isRegister ? "text-slate-900" : "text-slate-600 hover:text-slate-900"
-                }`}
-              >
-                {isRegister ? (
-                  <motion.span
-                    layoutId="mobile-auth-pill"
-                    transition={PILL_TRANSITION}
-                    className="absolute inset-0 rounded-md bg-white shadow-xs -z-10"
-                  />
-                ) : null}
-                Register
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={isLogin}
-                onClick={() => switchMode("login")}
-                className={`relative z-10 min-h-11 sm:min-h-0 rounded-md px-3 sm:px-3.5 py-2 sm:py-1.5 text-xs font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3B6E8C] ${
-                  isLogin ? "text-slate-900" : "text-slate-600 hover:text-slate-900"
-                }`}
-              >
-                {isLogin ? (
-                  <motion.span
-                    layoutId="mobile-auth-pill"
-                    transition={PILL_TRANSITION}
-                    className="absolute inset-0 rounded-md bg-white shadow-xs -z-10"
-                  />
-                ) : null}
-                Sign In
-              </button>
-            </div>
-          </header>
+          {/* Desktop Illustration Panel — straight, clean horizontal slide */}
+          <AuthIllustrationPanel
+            side={isRegister ? "left" : "right"}
+            reducedMotion={prefersReducedMotion}
+          />
 
-          {/* LEFT PANEL — REGISTER */}
-          <motion.section
-            aria-label="Create your account"
-            aria-hidden={!isRegister}
-            animate={
-              isRegister
-                ? { opacity: 1, x: 0, y: 0 }
-                : isDesktop
-                  ? { opacity: 0, x: -20, y: 0 }
-                  : { opacity: 0, x: 0, y: 6 }
-            }
-            transition={isDesktop ? SPLIT_TRANSITION : MOBILE_PANEL_TRANSITION}
-            className={`flex flex-col justify-between bg-[#F4F7FA] px-5 py-6 sm:px-10 sm:py-8 lg:px-12 lg:py-10 ${
-              isRegister
-                ? "relative flex-1 pointer-events-auto z-10"
-                : "hidden lg:flex lg:static pointer-events-none z-0"
-            }`}
-          >
-            <motion.div
-              variants={formContainerVariants}
-              initial={false}
-              animate={isRegister ? "visible" : "hidden"}
-              className="w-full max-w-[330px] mx-auto my-auto"
-            >
-              {isRegister && sessionExpired ? (
-                <div
-                  role="status"
-                  aria-live="polite"
-                  className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-medium text-amber-800"
-                >
-                  Your session has expired. Please sign in again.
-                </div>
-              ) : null}
-
-              {isRegister && serverError ? (
-                <div
-                  role="alert"
-                  className="mb-4 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700"
-                >
-                  {serverError}
-                </div>
-              ) : null}
-
-              <motion.div variants={formItemVariants} className="mb-6 text-center">
-                <div className="hidden lg:inline-flex mb-3.5">
-                  <AssignFlowLogoMark />
-                </div>
-                <h1 className="af-auth-display text-[28px] font-bold text-[#0F2437] tracking-[-0.025em] leading-[1.15]">
-                  Create your account
-                </h1>
-                <p className="mt-1.5 text-[13px] font-normal text-slate-500 leading-relaxed">
-                  Start managing classes, submissions, and grades.
-                </p>
-              </motion.div>
-
-              <form
-                onSubmit={registerForm.handleSubmit(onRegisterSubmit)}
-                className="flex flex-col gap-3.5"
-                noValidate
-              >
-                <motion.div variants={formItemVariants} className="flex flex-col gap-1.5">
-                  <label htmlFor="register-full-name" className="text-xs font-semibold tracking-[0.01em] text-[#1B3A52]">
-                    Full Name
-                  </label>
-                  <input
-                    id="register-full-name"
-                    type="text"
-                    autoComplete="name"
-                    placeholder="Dr. Jane Foster"
-                    tabIndex={isRegister ? 0 : -1}
-                    aria-invalid={Boolean(registerForm.formState.errors.full_name) || undefined}
-                    className={`h-11 sm:h-10 w-full rounded-md border bg-white px-3 text-base sm:text-sm font-medium text-[#0F2437] placeholder:font-normal placeholder:text-slate-400 outline-none transition-colors ${
-                      registerForm.formState.errors.full_name
-                        ? "border-red-400 focus:ring-3 focus:ring-red-500/15"
-                        : "border-slate-300 focus:border-[#3B6E8C] focus:ring-3 focus:ring-[#3B6E8C]/15"
-                    }`}
-                    {...registerForm.register("full_name")}
-                  />
-                  {registerForm.formState.errors.full_name ? (
-                    <p role="alert" className="text-xs font-medium text-red-600">
-                      {registerForm.formState.errors.full_name.message}
-                    </p>
-                  ) : null}
-                </motion.div>
-
-                <motion.div variants={formItemVariants} className="flex flex-col gap-1.5">
-                  <label htmlFor="register-email" className="text-xs font-semibold tracking-[0.01em] text-[#1B3A52]">
-                    Email Address
-                  </label>
-                  <input
-                    id="register-email"
-                    type="email"
-                    autoComplete="email"
-                    placeholder="name@college.edu"
-                    tabIndex={isRegister ? 0 : -1}
-                    aria-invalid={Boolean(registerForm.formState.errors.email) || undefined}
-                    className={`h-11 sm:h-10 w-full rounded-md border bg-white px-3 text-base sm:text-sm font-medium text-[#0F2437] placeholder:font-normal placeholder:text-slate-400 outline-none transition-colors ${
-                      registerForm.formState.errors.email
-                        ? "border-red-400 focus:ring-3 focus:ring-red-500/15"
-                        : "border-slate-300 focus:border-[#3B6E8C] focus:ring-3 focus:ring-[#3B6E8C]/15"
-                    }`}
-                    {...registerForm.register("email")}
-                  />
-                  {registerForm.formState.errors.email ? (
-                    <p role="alert" className="text-xs font-medium text-red-600">
-                      {registerForm.formState.errors.email.message}
-                    </p>
-                  ) : null}
-                </motion.div>
-
-                <motion.div variants={formItemVariants} className="flex flex-col gap-1.5">
-                  <label htmlFor="register-password" className="text-xs font-semibold tracking-[0.01em] text-[#1B3A52]">
-                    Password
-                  </label>
-                  <div className="relative">
-                    <input
-                      id="register-password"
-                      type={showRegisterPassword ? "text" : "password"}
-                      autoComplete="new-password"
-                      placeholder="Minimum 6 characters"
-                      tabIndex={isRegister ? 0 : -1}
-                      aria-invalid={Boolean(registerForm.formState.errors.password) || undefined}
-                      className={`h-11 sm:h-10 w-full rounded-md border bg-white pl-3 pr-11 sm:pr-9 text-base sm:text-sm font-medium text-[#0F2437] placeholder:font-normal placeholder:text-slate-400 outline-none transition-colors ${
-                        registerForm.formState.errors.password
-                          ? "border-red-400 focus:ring-3 focus:ring-red-500/15"
-                          : "border-slate-300 focus:border-[#3B6E8C] focus:ring-3 focus:ring-[#3B6E8C]/15"
-                      }`}
-                      {...registerForm.register("password")}
-                    />
-                    <button
-                      type="button"
-                      tabIndex={isRegister ? 0 : -1}
-                      onClick={() => setShowRegisterPassword((prev) => !prev)}
-                      aria-label={
-                        showRegisterPassword
-                          ? "Hide registration password"
-                          : "Show registration password"
-                      }
-                      className="absolute right-0.5 sm:right-1.5 top-1/2 -translate-y-1/2 flex h-11 w-11 sm:h-8 sm:w-8 items-center justify-center rounded text-slate-400 hover:text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3B6E8C] cursor-pointer"
-                    >
-                      {showRegisterPassword ? (
-                        <EyeOff className="h-4 w-4" />
-                      ) : (
-                        <Eye className="h-4 w-4" />
-                      )}
-                    </button>
-                  </div>
-                  {registerForm.formState.errors.password ? (
-                    <p role="alert" className="text-xs font-medium text-red-600">
-                      {registerForm.formState.errors.password.message}
-                    </p>
-                  ) : null}
-                </motion.div>
-
-                <motion.div variants={formItemVariants} className="flex flex-col gap-1">
-                  <span className="text-xs font-medium text-slate-600">Role</span>
-                  <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Account role">
-                    <button
-                      type="button"
-                      role="radio"
-                      aria-checked={selectedRole === "student"}
-                      tabIndex={isRegister ? 0 : -1}
-                      onClick={() => registerForm.setValue("role", "student", { shouldValidate: true })}
-                      className={`relative flex min-h-11 sm:min-h-0 items-center justify-center gap-1.5 rounded-md border py-2.5 sm:py-2 text-xs font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3B6E8C] ${
-                        selectedRole === "student"
-                          ? "border-transparent text-[#1B4D6B]"
-                          : "border-slate-300 bg-white/70 text-slate-500 hover:bg-white"
-                      }`}
-                    >
-                      {selectedRole === "student" ? (
-                        <motion.span
-                          layoutId="role-selector-pill"
-                          transition={PILL_TRANSITION}
-                          className="absolute inset-0 rounded-md bg-[#E3EFF9] border border-[#5D8AA8]"
-                        />
-                      ) : null}
-                      <GraduationCap className="relative z-10 h-3.5 w-3.5" />
-                      <span className="relative z-10">Student</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      role="radio"
-                      aria-checked={selectedRole === "teacher"}
-                      tabIndex={isRegister ? 0 : -1}
-                      onClick={() => registerForm.setValue("role", "teacher", { shouldValidate: true })}
-                      className={`relative flex min-h-11 sm:min-h-0 items-center justify-center gap-1.5 rounded-md border py-2.5 sm:py-2 text-xs font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3B6E8C] ${
-                        selectedRole === "teacher"
-                          ? "border-transparent text-[#1B4D6B]"
-                          : "border-slate-300 bg-white/70 text-slate-500 hover:bg-white"
-                      }`}
-                    >
-                      {selectedRole === "teacher" ? (
-                        <motion.span
-                          layoutId="role-selector-pill"
-                          transition={PILL_TRANSITION}
-                          className="absolute inset-0 rounded-md bg-[#E3EFF9] border border-[#5D8AA8]"
-                        />
-                      ) : null}
-                      <BookOpen className="relative z-10 h-3.5 w-3.5" />
-                      <span className="relative z-10">Teacher</span>
-                    </button>
-                  </div>
-                </motion.div>
-
-                <motion.div variants={formItemVariants} className="pt-1.5">
-                  <button
-                    type="submit"
-                    tabIndex={isRegister ? 0 : -1}
-                    disabled={registerForm.formState.isSubmitting}
-                    className="h-11 sm:h-10 w-full rounded-md bg-[#B8CFE5] px-4 text-sm font-semibold text-[#1B3A52] transition-all hover:bg-[#A3C2DF] active:scale-[0.99] disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3B6E8C] focus-visible:ring-offset-2"
-                  >
-                    {registerForm.formState.isSubmitting ? "Creating account..." : "Create Account"}
-                  </button>
-                </motion.div>
-              </form>
-
-              <motion.p variants={formItemVariants} className="mt-5 text-center text-xs text-slate-500">
-                Already have an account?{" "}
-                <button
-                  type="button"
-                  tabIndex={isRegister ? 0 : -1}
-                  onClick={() => switchMode("login")}
-                  className="inline-flex min-h-11 sm:min-h-0 items-center px-1 font-semibold text-[#2D6483] hover:underline cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3B6E8C] rounded"
-                >
-                  Sign In
-                </button>
-              </motion.p>
-            </motion.div>
-
-            <footer className="pt-3 flex items-center justify-center gap-4 text-[11px] text-slate-400">
-              <Link to="/privacy" tabIndex={isRegister ? 0 : -1} className="inline-flex min-h-11 sm:min-h-0 items-center px-1 hover:text-slate-600">
-                Privacy Policy
-              </Link>
-              <span aria-hidden="true">&middot;</span>
-              <Link to="/terms" tabIndex={isRegister ? 0 : -1} className="inline-flex min-h-11 sm:min-h-0 items-center px-1 hover:text-slate-600">
-                Terms &amp; Conditions
-              </Link>
-            </footer>
-          </motion.section>
-
-          {/* RIGHT PANEL — LOGIN */}
-          <motion.section
-            aria-label="Welcome back"
-            aria-hidden={!isLogin}
-            animate={
-              isLogin
-                ? { opacity: 1, x: 0, y: 0 }
-                : isDesktop
-                  ? { opacity: 0, x: 20, y: 0 }
-                  : { opacity: 0, x: 0, y: 6 }
-            }
-            transition={isDesktop ? SPLIT_TRANSITION : MOBILE_PANEL_TRANSITION}
-            className={`flex flex-col justify-between bg-[#F4F7FA] px-5 py-6 sm:px-10 sm:py-8 lg:px-12 lg:py-10 ${
-              isLogin
-                ? "relative flex-1 pointer-events-auto z-10"
-                : "hidden lg:flex lg:static pointer-events-none z-0"
-            }`}
-          >
-            <motion.div
-              variants={formContainerVariants}
-              initial={false}
-              animate={isLogin ? "visible" : "hidden"}
-              className="w-full max-w-[330px] mx-auto my-auto"
-            >
-              {isLogin && sessionExpired ? (
-                <div
-                  role="status"
-                  aria-live="polite"
-                  className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-medium text-amber-800"
-                >
-                  Your session has expired. Please sign in again.
-                </div>
-              ) : null}
-
-              {isLogin && serverError ? (
-                <div
-                  role="alert"
-                  className="mb-4 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700"
-                >
-                  {serverError}
-                </div>
-              ) : null}
-
-              <motion.div variants={formItemVariants} className="mb-7 text-center">
-                <div className="hidden lg:inline-flex mb-3.5">
-                  <AssignFlowLogoMark />
-                </div>
-                <h1 className="af-auth-display text-[28px] font-bold text-[#0F2437] tracking-[-0.025em] leading-[1.15]">
-                  Welcome back
-                </h1>
-                <p className="mt-1.5 text-[13px] font-normal text-slate-500 leading-relaxed">
-                  Sign in to continue to your AssignFlow workspace.
-                </p>
-              </motion.div>
-
-              <form
-                onSubmit={loginForm.handleSubmit(onLoginSubmit)}
-                className="flex flex-col gap-4"
-                noValidate
-              >
-                <motion.div variants={formItemVariants} className="flex flex-col gap-1.5">
-                  <label htmlFor="login-email" className="text-xs font-semibold tracking-[0.01em] text-[#1B3A52]">
-                    Email Address
-                  </label>
-                  <input
-                    id="login-email"
-                    type="email"
-                    autoComplete="username email"
-                    placeholder="name@college.edu"
-                    tabIndex={isLogin ? 0 : -1}
-                    aria-invalid={Boolean(loginForm.formState.errors.email) || undefined}
-                    className={`h-11 sm:h-10 w-full rounded-md border bg-white px-3 text-base sm:text-sm font-medium text-[#0F2437] placeholder:font-normal placeholder:text-slate-400 outline-none transition-colors ${
-                      loginForm.formState.errors.email
-                        ? "border-red-400 focus:ring-3 focus:ring-red-500/15"
-                        : "border-slate-300 focus:border-[#3B6E8C] focus:ring-3 focus:ring-[#3B6E8C]/15"
-                    }`}
-                    {...loginForm.register("email")}
-                  />
-                  {loginForm.formState.errors.email ? (
-                    <p role="alert" className="text-xs font-medium text-red-600">
-                      {loginForm.formState.errors.email.message}
-                    </p>
-                  ) : null}
-                </motion.div>
-
-                <motion.div variants={formItemVariants} className="flex flex-col gap-1.5">
-                  <label htmlFor="login-password" className="text-xs font-semibold tracking-[0.01em] text-[#1B3A52]">
-                    Password
-                  </label>
-                  <div className="relative">
-                    <input
-                      id="login-password"
-                      type={showLoginPassword ? "text" : "password"}
-                      autoComplete="current-password"
-                      placeholder="Enter your password"
-                      tabIndex={isLogin ? 0 : -1}
-                      aria-invalid={Boolean(loginForm.formState.errors.password) || undefined}
-                      className={`h-11 sm:h-10 w-full rounded-md border bg-white pl-3 pr-11 sm:pr-9 text-base sm:text-sm font-medium text-[#0F2437] placeholder:font-normal placeholder:text-slate-400 outline-none transition-colors ${
-                        loginForm.formState.errors.password
-                          ? "border-red-400 focus:ring-3 focus:ring-red-500/15"
-                          : "border-slate-300 focus:border-[#3B6E8C] focus:ring-3 focus:ring-[#3B6E8C]/15"
-                      }`}
-                      {...loginForm.register("password")}
-                    />
-                    <button
-                      type="button"
-                      tabIndex={isLogin ? 0 : -1}
-                      onClick={() => setShowLoginPassword((prev) => !prev)}
-                      aria-label={showLoginPassword ? "Hide password" : "Show password"}
-                      className="absolute right-0.5 sm:right-1.5 top-1/2 -translate-y-1/2 flex h-11 w-11 sm:h-8 sm:w-8 items-center justify-center rounded text-slate-400 hover:text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3B6E8C] cursor-pointer"
-                    >
-                      {showLoginPassword ? (
-                        <EyeOff className="h-4 w-4" />
-                      ) : (
-                        <Eye className="h-4 w-4" />
-                      )}
-                    </button>
-                  </div>
-                  {loginForm.formState.errors.password ? (
-                    <p role="alert" className="text-xs font-medium text-red-600">
-                      {loginForm.formState.errors.password.message}
-                    </p>
-                  ) : null}
-                </motion.div>
-
-                <motion.div variants={formItemVariants} className="pt-2">
-                  <button
-                    type="submit"
-                    tabIndex={isLogin ? 0 : -1}
-                    disabled={loginForm.formState.isSubmitting}
-                    className="h-11 sm:h-10 w-full rounded-md bg-[#B8CFE5] px-4 text-sm font-semibold text-[#1B3A52] transition-all hover:bg-[#A3C2DF] active:scale-[0.99] disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3B6E8C] focus-visible:ring-offset-2"
-                  >
-                    {loginForm.formState.isSubmitting ? "Signing in..." : "Sign In"}
-                  </button>
-                </motion.div>
-              </form>
-
-              <motion.p variants={formItemVariants} className="mt-6 text-center text-xs text-slate-500">
-                New to AssignFlow?{" "}
-                <button
-                  type="button"
-                  tabIndex={isLogin ? 0 : -1}
-                  onClick={() => switchMode("register")}
-                  className="inline-flex min-h-11 sm:min-h-0 items-center px-1 font-semibold text-[#2D6483] hover:underline cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3B6E8C] rounded"
-                >
-                  Create Account
-                </button>
-              </motion.p>
-            </motion.div>
-
-            <footer className="pt-3 flex items-center justify-center gap-4 text-[11px] text-slate-400">
-              <Link to="/privacy" tabIndex={isLogin ? 0 : -1} className="inline-flex min-h-11 sm:min-h-0 items-center px-1 hover:text-slate-600">
-                Privacy Policy
-              </Link>
-              <span aria-hidden="true">&middot;</span>
-              <Link to="/terms" tabIndex={isLogin ? 0 : -1} className="inline-flex min-h-11 sm:min-h-0 items-center px-1 hover:text-slate-600">
-                Terms &amp; Conditions
-              </Link>
-            </footer>
-          </motion.section>
-
-          {/* SLIDING WAVE-CUT ILLUSTRATED SHOWCASE PANEL */}
-          <motion.aside
-            aria-hidden="true"
-            animate={{ x: isRegister ? "100%" : "0%" }}
-            transition={SPLIT_TRANSITION}
-            className="hidden lg:block lg:absolute lg:inset-y-0 lg:left-0 lg:w-1/2 z-20 bg-[#F4F7FA] overflow-hidden"
-          >
-            <img
-              src={authWave}
-              alt=""
-              className={`h-full w-full object-cover object-left select-none transition-transform duration-500 ${
-                isRegister ? "-scale-x-100" : "scale-x-100"
+          {/* Form Panel — synchronized straight horizontal slide */}
+          <div
+            style={{
+              transitionProperty: "transform",
+              transitionDuration: prefersReducedMotion ? "0ms" : "520ms",
+              transitionTimingFunction: "cubic-bezier(0.4, 0, 0.2, 1)",
+            }}
+            className={`relative z-10 flex-1 flex flex-col justify-between px-6 py-7 sm:px-10 sm:py-8 lg:absolute lg:inset-y-0 lg:left-0 lg:w-1/2 lg:px-12 lg:py-9 bg-white will-change-transform motion-reduce:transition-none ${isRegister ? "lg:translate-x-full" : "lg:translate-x-0"
               }`}
-            />
-          </motion.aside>
-        </motion.div>
+          >
+            {/* Desktop Brand Mark */}
+            <div className="hidden lg:block shrink-0">
+              <AuthBrandLogo variant="light" showVersion />
+            </div>
+
+            <div className="my-auto py-3 lg:py-4">
+              <AnimatePresence mode="wait" initial={false}>
+                {mode === "login" ? (
+                  <motion.section
+                    key="login-panel"
+                    role="region"
+                    aria-label="Welcome back!"
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    exit={{ opacity: 0 }}
+                    transition={{ duration }}
+                    className="w-full max-w-[390px] mx-auto"
+                  >
+                    <h1 className="font-display text-[28px] sm:text-[32px] leading-tight font-bold tracking-[-0.025em] text-[#181A33]">
+                      {mfaChallengeToken ? "Verify your identity" : "Welcome back!"}
+                    </h1>
+                    <p className="mt-1.5 text-[14px] text-[#5C6278]">
+                      {mfaChallengeToken
+                        ? "Enter the 6-digit code from your authenticator app or a single-use recovery code."
+                        : "Continue your academic journey with AssignFlow."}
+                    </p>
+
+                    {sessionExpired ? (
+                      <div
+                        role="status"
+                        className="mt-4 rounded-[12px] border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-medium text-amber-800"
+                      >
+                        Your session has expired. Please sign in again.
+                      </div>
+                    ) : null}
+
+                    {serverError ? (
+                      <div
+                        role="alert"
+                        className="mt-4 rounded-[12px] border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700"
+                      >
+                        {serverError}
+                      </div>
+                    ) : null}
+
+                    {mfaChallengeToken ? (
+                      <form
+                        key="mfa-challenge-form"
+                        onSubmit={(e) => void onMfaSubmit(e)}
+                        noValidate
+                        className="mt-6 space-y-4"
+                      >
+                        <AuthInput
+                          key="login-mfa-code"
+                          id="login-mfa-code"
+                          label="Authenticator or Recovery Code"
+                          autoComplete="one-time-code"
+                          placeholder="123456 or ABCDE-12345"
+                          icon={<ShieldCheck className="h-4 w-4" />}
+                          value={mfaCode}
+                          onChange={(e) => setMfaCode(e.target.value)}
+                        />
+                        <button
+                          type="submit"
+                          disabled={mfaSubmitting}
+                          className="mt-2 h-12 w-full inline-flex items-center justify-center gap-2 rounded-[14px] bg-gradient-to-r from-[#7C5DFA] via-[#6D5CE7] to-[#9B82FA] hover:brightness-[1.03] px-5 text-sm font-semibold text-white shadow-[0_12px_24px_-8px_rgba(109,92,231,0.58)] transition-all disabled:opacity-65 disabled:cursor-not-allowed cursor-pointer"
+                        >
+                          <span>{mfaSubmitting ? "Verifying..." : "Verify & Sign In"}</span>
+                          {!mfaSubmitting ? <ArrowRight className="h-4 w-4" /> : null}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMfaChallengeToken(null);
+                            setMfaCode("");
+                            setServerError(null);
+                          }}
+                          className="w-full text-center text-xs font-semibold text-[#5B52E5] hover:underline cursor-pointer"
+                        >
+                          Back to password sign-in
+                        </button>
+                      </form>
+                    ) : (
+                    <form
+                      key="password-login-form"
+                      onSubmit={loginForm.handleSubmit(onLoginSubmit)}
+                      noValidate
+                      className="mt-6 space-y-4"
+                    >
+                      <AuthInput
+                        key="login-email"
+                        id="login-email"
+                        label="Email Address"
+                        type="email"
+                        autoComplete="email"
+                        placeholder="Enter your email address"
+                        icon={<Mail className="h-4 w-4" />}
+                        error={loginForm.formState.errors.email?.message}
+                        {...loginForm.register("email")}
+                      />
+
+                      <div className="space-y-2">
+                        <AuthInput
+                          id="login-password"
+                          label="Password"
+                          autoComplete="current-password"
+                          placeholder="Enter your password"
+                          icon={<Lock className="h-4 w-4" />}
+                          passwordToggle
+                          error={loginForm.formState.errors.password?.message}
+                          {...loginForm.register("password")}
+                        />
+
+                        <div className="flex justify-end">
+                          <Link
+                            to="/forgot-password"
+                            className="text-xs font-semibold text-[#5B52E5] hover:underline"
+                          >
+                            Forgot password?
+                          </Link>
+                        </div>
+                      </div>
+
+                      <button
+                        type="submit"
+                        disabled={loginForm.formState.isSubmitting}
+                        className="mt-2 h-12 w-full inline-flex items-center justify-center gap-2 rounded-[14px] bg-gradient-to-r from-[#7C5DFA] via-[#6D5CE7] to-[#9B82FA] hover:brightness-[1.03] hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.99] px-5 text-sm font-semibold text-white shadow-[0_12px_24px_-8px_rgba(109,92,231,0.58)] transition-all disabled:opacity-65 disabled:cursor-not-allowed cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6D5CE7] focus-visible:ring-offset-2"
+                      >
+                        <span>
+                          {loginForm.formState.isSubmitting ? "Signing In..." : "Sign In"}
+                        </span>
+                        {!loginForm.formState.isSubmitting ? (
+                          <ArrowRight className="h-4 w-4" />
+                        ) : null}
+                      </button>
+                    </form>
+                    )}
+
+                    <div className="mt-4 flex items-center justify-center gap-1.5 text-xs font-medium text-[#5B52E5]">
+                      <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                      <span>Secure institutional access</span>
+                    </div>
+
+                    <div className="mt-5 pt-4 border-t border-[#ECEFF7] space-y-1.5 text-center">
+                      <p className="text-xs text-[#5C6278]">
+                        Don&apos;t have an account?{" "}
+                        <span className="font-semibold text-[#5B52E5]">
+                          Contact your administrator.
+                        </span>
+                      </p>
+                      <p className="text-[11.5px] text-[#5C6278]">
+                        New student?{" "}
+                        <button
+                          type="button"
+                          disabled={isSwitching}
+                          onClick={() => switchMode("register")}
+                          className="font-semibold text-[#5B52E5] hover:underline disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                        >
+                          Create Account
+                        </button>
+                      </p>
+                    </div>
+                  </motion.section>
+                ) : (
+                  <motion.section
+                    key="register-panel"
+                    role="region"
+                    aria-label="Create your account"
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    exit={{ opacity: 0 }}
+                    transition={{ duration }}
+                    className="w-full max-w-[390px] mx-auto"
+                  >
+                    <h1 className="font-display text-[26px] sm:text-[30px] leading-tight font-bold tracking-[-0.025em] text-[#181A33]">
+                      Create your account
+                    </h1>
+                    <p className="mt-1.5 text-[14px] text-[#5C6278]">
+                      Register your student account to join classes and submit assignments.
+                    </p>
+
+                    {serverError ? (
+                      <div
+                        role="alert"
+                        className="mt-4 rounded-[12px] border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700"
+                      >
+                        {serverError}
+                      </div>
+                    ) : null}
+
+                    <form
+                      onSubmit={registerForm.handleSubmit(onRegisterSubmit)}
+                      noValidate
+                      className="mt-4 space-y-3"
+                    >
+                      <AuthInput
+                        id="register-name"
+                        label="Full Name"
+                        autoComplete="name"
+                        placeholder="Enter your full name"
+                        icon={<UserRound className="h-4 w-4" />}
+                        error={registerForm.formState.errors.full_name?.message}
+                        {...registerForm.register("full_name")}
+                      />
+
+                      <AuthInput
+                        id="register-email"
+                        label="Email Address"
+                        type="email"
+                        autoComplete="email"
+                        placeholder="name@college.edu"
+                        icon={<Mail className="h-4 w-4" />}
+                        error={registerForm.formState.errors.email?.message}
+                        {...registerForm.register("email")}
+                      />
+
+                      <AuthInput
+                        id="register-password"
+                        label="Password"
+                        autoComplete="new-password"
+                        placeholder="Minimum 6 characters"
+                        icon={<Lock className="h-4 w-4" />}
+                        passwordToggle
+                        error={registerForm.formState.errors.password?.message}
+                        {...registerForm.register("password")}
+                      />
+
+                      {studentVerificationRequired ? (
+                        <AuthInput
+                          id="register-roll-number"
+                          label="Institutional Roll Number"
+                          placeholder="Required if listed on your roster"
+                          icon={<Hash className="h-4 w-4" />}
+                          error={registerForm.formState.errors.roll_number?.message}
+                          {...registerForm.register("roll_number")}
+                        />
+                      ) : null}
+
+                      <button
+                        type="submit"
+                        disabled={registerForm.formState.isSubmitting}
+                        className="mt-2 h-12 w-full inline-flex items-center justify-center gap-2 rounded-[14px] bg-gradient-to-r from-[#7C5DFA] via-[#6D5CE7] to-[#9B82FA] hover:brightness-[1.03] hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.99] px-5 text-sm font-semibold text-white shadow-[0_12px_24px_-8px_rgba(109,92,231,0.58)] transition-all disabled:opacity-65 disabled:cursor-not-allowed cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6D5CE7] focus-visible:ring-offset-2"
+                      >
+                        <span>
+                          {registerForm.formState.isSubmitting
+                            ? "Creating Account..."
+                            : "Create Account"}
+                        </span>
+                        {!registerForm.formState.isSubmitting ? (
+                          <ArrowRight className="h-4 w-4" />
+                        ) : null}
+                      </button>
+                    </form>
+
+                    <div className="mt-5 pt-4 border-t border-[#ECEFF7] space-y-2 text-center">
+                      <p className="text-xs text-[#5C6278]">
+                        Already have an account?{" "}
+                        <button
+                          type="button"
+                          disabled={isSwitching}
+                          onClick={() => switchMode("login")}
+                          className="font-semibold text-[#5B52E5] hover:underline disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                        >
+                          Sign In
+                        </button>
+                      </p>
+                      <p className="text-[11.5px] text-[#5C6278]">
+                        Are you a teacher?{" "}
+                        <Link
+                          to="/activate"
+                          className="font-semibold text-[#5B52E5] hover:underline"
+                        >
+                          Activate your account
+                        </Link>
+                      </p>
+                    </div>
+                  </motion.section>
+                )}
+              </AnimatePresence>
+            </div>
+
+            <footer className="pt-2 flex items-center justify-center lg:justify-start gap-2.5 text-[11px] text-[#8B92A9] shrink-0">
+              <Link to="/privacy" className="hover:text-[#5B52E5] transition-colors">
+                Privacy Policy
+              </Link>
+              <span aria-hidden="true">&middot;</span>
+              <Link to="/terms" className="hover:text-[#5B52E5] transition-colors">
+                Terms &amp; Conditions
+              </Link>
+            </footer>
+          </div>
+        </div>
       </div>
     </MotionConfig>
   );

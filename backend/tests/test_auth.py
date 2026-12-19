@@ -1,14 +1,33 @@
 import uuid
 from datetime import datetime, timezone, timedelta
-from app.core.security import create_access_token
+from sqlalchemy.orm import Session
+from app.core.security import create_access_token, hash_password
+from app.models.user import User
 
 
 def unique_email(prefix="user"):
     return f"{prefix}_{uuid.uuid4().hex[:8]}@example.com"
 
 
-def test_register_teacher_success(client):
-    """Verify that a teacher can register and receives a valid token and session cookie."""
+def _seed_user(db_engine, *, email: str, full_name: str, password: str, role: str) -> User:
+    with Session(db_engine) as session:
+        user = User(
+            email=email,
+            full_name=full_name,
+            hashed_password=hash_password(password),
+            role=role,
+            is_active=True,
+            account_status="active",
+            token_version=0,
+        )
+        session.add(user)
+        session.commit()
+        session.refresh(user)
+        return user
+
+
+def test_register_teacher_forbidden(client):
+    """Verify public teacher self-registration is strictly rejected (422)."""
     email = unique_email("teacher")
     payload = {
         "email": email,
@@ -17,17 +36,7 @@ def test_register_teacher_success(client):
         "role": "teacher",
     }
     response = client.post("/api/auth/register", json=payload)
-    assert response.status_code == 201
-
-    data = response.json()
-    assert "access_token" in data
-    assert data["token_type"] == "bearer"
-    assert data["user"]["email"] == email
-    assert data["user"]["role"] == "teacher"
-    assert data["user"]["full_name"] == "Professor Charles Xavier"
-
-    # Verify session cookie was set
-    assert "access_token" in response.cookies
+    assert response.status_code == 422
 
 
 def test_register_student_success(client):
@@ -54,7 +63,7 @@ def test_register_duplicate_email_fails(client):
         "email": email,
         "full_name": "Duplicate User",
         "password": "StrongPassword123!",
-        "role": "teacher",
+        "role": "student",
     }
     res1 = client.post("/api/auth/register", json=payload)
     assert res1.status_code == 201
@@ -65,7 +74,7 @@ def test_register_duplicate_email_fails(client):
 
 
 def test_register_validation_errors(client):
-    """Verify registration validation constraints (short password, invalid email, invalid role)."""
+    """Verify registration validation constraints (short password, invalid email, non-student roles)."""
     # Short password (< 6 chars)
     res = client.post("/api/auth/register", json={
         "email": unique_email(),
@@ -84,14 +93,15 @@ def test_register_validation_errors(client):
     })
     assert res.status_code == 422
 
-    # Invalid role (must be teacher or student)
-    res = client.post("/api/auth/register", json={
-        "email": unique_email(),
-        "full_name": "Bad Role",
-        "password": "ValidPassword123!",
-        "role": "admin",
-    })
-    assert res.status_code == 422
+    # Forbidden roles (must be student only)
+    for bad_role in ("teacher", "admin"):
+        res = client.post("/api/auth/register", json={
+            "email": unique_email(),
+            "full_name": "Bad Role",
+            "password": "ValidPassword123!",
+            "role": bad_role,
+        })
+        assert res.status_code == 422
 
 
 def test_login_success(client):
@@ -102,7 +112,7 @@ def test_login_success(client):
         "email": email,
         "full_name": "Alice Smith",
         "password": password,
-        "role": "teacher",
+        "role": "student",
     }
     client.post("/api/auth/register", json=reg_payload)
 
@@ -146,15 +156,15 @@ def test_get_me_authenticated(client):
         "email": email,
         "full_name": "Profile User",
         "password": "Password123!",
-        "role": "teacher",
     })
+    assert reg_res.status_code == 201
     token = reg_res.json()["access_token"]
 
     # Call with Bearer header
     me_res = client.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"})
     assert me_res.status_code == 200
     assert me_res.json()["email"] == email
-    assert me_res.json()["role"] == "teacher"
+    assert me_res.json()["role"] == "student"
 
 
 def test_get_me_unauthenticated_returns_401(client):
@@ -322,7 +332,7 @@ def test_unauthenticated_request_to_protected_endpoints_returns_401(client):
     assert res4.status_code == 401
 
 
-def test_role_transition_teacher_to_student_and_back(client):
+def test_role_transition_teacher_to_student_and_back(client, db_engine):
     """
     Regression test for Teacher -> Student and Student -> Teacher session transitions.
     Verifies that:
@@ -337,14 +347,8 @@ def test_role_transition_teacher_to_student_and_back(client):
     student_email = unique_email("trans_student")
     pwd = "ValidPassword123!"
 
-    # Setup accounts
-    r_t = client.post("/api/auth/register", json={
-        "email": teacher_email,
-        "full_name": "Teacher Alice",
-        "password": pwd,
-        "role": "teacher",
-    })
-    assert r_t.status_code == 201
+    # Teacher provisioned out-of-band (public registration is Student-only)
+    _seed_user(db_engine, email=teacher_email, full_name="Teacher Alice", password=pwd, role="teacher")
 
     r_s = client.post("/api/auth/register", json={
         "email": student_email,

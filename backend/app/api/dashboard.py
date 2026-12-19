@@ -1,12 +1,13 @@
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
-from app.core.auth import get_current_user
+from app.core.auth import get_current_user, get_teacher_accessible_assignment_ids
 from app.db.session import get_db
 from app.models.assignment import Assignment
-from app.models.classroom import Class, ClassEnrollment
+from app.models.classroom import Class, ClassEnrollment, Subject
+from app.models.institution import ClassSubjectTeacher
 from app.models.submission import Submission
 from app.models.user import User
 
@@ -65,24 +66,41 @@ def get_dashboard_data(
     now = datetime.now(timezone.utc)
 
     if current_user.role == "teacher":
-        # 1. Teacher's classes
-        teacher_classes = (
-            db.query(Class)
-            .filter(Class.teacher_id == current_user.id)
-            .order_by(Class.id.desc())
+        # 1. Teacher's classes (owned legacy classes OR classes with CST assignments)
+        cst_class_ids = [
+            row[0]
+            for row in db.query(ClassSubjectTeacher.class_id)
+            .filter(ClassSubjectTeacher.teacher_id == current_user.id)
+            .distinct()
             .all()
-        )
+        ]
+        if cst_class_ids:
+            teacher_classes = (
+                db.query(Class)
+                .filter((Class.teacher_id == current_user.id) | (Class.id.in_(cst_class_ids)))
+                .order_by(Class.id.desc())
+                .all()
+            )
+        else:
+            teacher_classes = (
+                db.query(Class)
+                .filter(Class.teacher_id == current_user.id)
+                .order_by(Class.id.desc())
+                .all()
+            )
         teacher_class_ids = [c.id for c in teacher_classes]
 
-        # 2. Teacher's assignments
+        # 2. Teacher's assignments (authoritative CST ownership + non-overridden legacy)
+        accessible_ids = get_teacher_accessible_assignment_ids(
+            db, current_user.id, include_unassigned_legacy=False
+        )
         assignments = (
             db.query(Assignment)
-            .filter(
-                (Assignment.created_by_id == current_user.id)
-                | (Assignment.class_id.in_(teacher_class_ids))
-            )
+            .filter(Assignment.id.in_(accessible_ids))
             .order_by(Assignment.due_date.asc())
             .all()
+            if accessible_ids
+            else []
         )
         assignment_ids = [a.id for a in assignments]
 
@@ -179,11 +197,47 @@ def get_dashboard_data(
             "total": total_submissions,
         }
 
+        # Assigned Class + Subject pairs (authoritative Milestone 2 CST scope)
+        cst_pairs = (
+            db.query(Class, Subject)
+            .join(ClassSubjectTeacher, ClassSubjectTeacher.class_id == Class.id)
+            .join(Subject, Subject.id == ClassSubjectTeacher.subject_id)
+            .filter(ClassSubjectTeacher.teacher_id == current_user.id)
+            .order_by(Class.id.desc(), Subject.id.asc())
+            .all()
+        )
+        assigned_class_subjects = []
+        class_student_counts: Dict[int, int] = {}
+        for cls, subj in cst_pairs:
+            if cls.id not in class_student_counts:
+                class_student_counts[cls.id] = (
+                    db.query(ClassEnrollment).filter(ClassEnrollment.class_id == cls.id).count()
+                )
+            pair_asgn_count = sum(
+                1 for a in assignments if a.class_id == cls.id and a.subject_id == subj.id
+            )
+            assigned_class_subjects.append(
+                {
+                    "class_id": cls.id,
+                    "class_name": cls.name,
+                    "join_code": cls.join_code,
+                    "semester_id": cls.semester_id,
+                    "academic_unit_id": cls.academic_unit_id,
+                    "subject_id": subj.id,
+                    "subject_name": subj.name,
+                    "student_count": class_student_counts[cls.id],
+                    "assignment_count": pair_asgn_count,
+                }
+            )
+
         # My classes list
         my_classes_data = []
         for c in teacher_classes[:4]:
-            st_count = db.query(ClassEnrollment).filter(ClassEnrollment.class_id == c.id).count()
-            as_count = db.query(Assignment).filter(Assignment.class_id == c.id).count()
+            st_count = class_student_counts.get(
+                c.id,
+                db.query(ClassEnrollment).filter(ClassEnrollment.class_id == c.id).count(),
+            )
+            as_count = sum(1 for a in assignments if a.class_id == c.id)
             my_classes_data.append(
                 {
                     "id": c.id,
@@ -192,6 +246,11 @@ def get_dashboard_data(
                     "student_count": st_count,
                     "assignment_count": as_count,
                     "join_code": c.join_code,
+                    "subjects": [
+                        entry["subject_name"]
+                        for entry in assigned_class_subjects
+                        if entry["class_id"] == c.id
+                    ],
                 }
             )
 
@@ -232,11 +291,12 @@ def get_dashboard_data(
             "recent_submissions": recent_submissions_data,
             "submissions_overview": submissions_overview,
             "my_classes": my_classes_data,
+            "assigned_class_subjects": assigned_class_subjects,
             "upcoming_deadlines": upcoming_deadlines_data,
             "grading_queue": grading_queue_data,
         }
 
-    else:
+    elif current_user.role == "student":
         # Student Dashboard
         enrollments = (
             db.query(ClassEnrollment)
@@ -385,3 +445,8 @@ def get_dashboard_data(
             "recently_submitted": recently_submitted_data,
             "my_classes": my_classes_data,
         }
+
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Access denied.",
+    )

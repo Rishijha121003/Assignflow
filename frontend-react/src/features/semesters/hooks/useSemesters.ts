@@ -4,6 +4,7 @@ import {
   createSemester,
   deleteSemester,
   finalizeSemester,
+  getSemesterDashboard,
   listSemestersFull,
   updateSemester,
 } from "../services/semestersApi";
@@ -14,6 +15,14 @@ export function useSemesters(statusFilter: string | undefined, enabled: boolean)
     queryKey: ["semesters", statusFilter ?? "all"],
     queryFn: () => listSemestersFull(statusFilter),
     enabled,
+  });
+}
+
+export function useSemesterDashboard(semesterId: number | null, enabled: boolean) {
+  return useQuery({
+    queryKey: ["semester-dashboard", semesterId],
+    queryFn: () => getSemesterDashboard(semesterId!),
+    enabled: enabled && semesterId !== null,
   });
 }
 

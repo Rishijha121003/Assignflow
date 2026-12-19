@@ -8,6 +8,7 @@ import logging
 from pathlib import Path
 from typing import Optional
 
+from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import HTTPException, Response, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
@@ -17,7 +18,7 @@ from app.models.assignment import Assignment
 from app.models.resource import ClassResource
 from app.models.submission import Submission
 from app.models.submission_version import SubmissionVersion
-from app.services.storage_backends import get_storage_backend
+from app.services.storage_backends import InvalidStoragePathError, LocalStorageBackend, get_storage_backend
 
 logger = logging.getLogger("assignflow.file_serving")
 
@@ -54,7 +55,22 @@ def serve_file(
     effective_backend = _resolve_backend_name(storage_key, storage_backend)
     storage = get_storage_backend(effective_backend)
 
-    if not storage.exists(storage_key):
+    try:
+        file_exists = storage.exists(storage_key)
+    except InvalidStoragePathError:
+        logger.warning("Rejected invalid storage path during file lookup.")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="File not found in storage.",
+        )
+    except (ClientError, BotoCoreError, OSError):
+        logger.exception("Storage backend unavailable during file lookup.")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Storage service is temporarily unavailable.",
+        )
+
+    if not file_exists:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="File not found in storage.",
@@ -62,7 +78,14 @@ def serve_file(
 
     # Get content type from storage if not provided
     if content_type is None:
-        content_type = storage.get_content_type(storage_key)
+        try:
+            content_type = storage.get_content_type(storage_key)
+        except (ClientError, BotoCoreError, OSError):
+            logger.exception("Storage backend unavailable during content-type lookup.")
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Storage service is temporarily unavailable.",
+            )
 
     # Set Content-Disposition header
     safe_filename = filename.replace('"', '\\"')
@@ -84,9 +107,18 @@ def serve_file(
             headers={"Content-Disposition": content_disposition_header},
         )
     else:
-        # Local file - use FileResponse for efficient sendfile
+        # Local file - resolve strictly through validated LocalStorageBackend
         from fastapi.responses import FileResponse
-        file_path = Path(storage_key)
+        try:
+            if not isinstance(storage, LocalStorageBackend):
+                raise InvalidStoragePathError("Invalid storage backend.")
+            file_path = storage.resolve_path(storage_key)
+        except InvalidStoragePathError:
+            logger.warning("Rejected invalid local storage path during file serve.")
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="File not found in storage.",
+            )
         return FileResponse(
             path=str(file_path),
             filename=filename,
@@ -153,7 +185,7 @@ def serve_resource_file(
     return serve_file(
         storage_key=resource.file_path,
         filename=resource.file_name,
-        content_type="application/octet-stream",
+        content_type=None,
         content_disposition=content_disposition,
         storage_backend=getattr(resource, "storage_backend", None),
     )
@@ -167,10 +199,14 @@ def validate_file_exists(storage_key: str, storage_backend: Optional[str] = None
 
 
 def delete_file(storage_key: str, storage_backend: Optional[str] = None) -> bool:
-    """Delete a file from storage. Returns True if deleted, False if not found."""
+    """Delete a file from storage. Returns True if deleted, False if not found or invalid."""
     effective_backend = _resolve_backend_name(storage_key, storage_backend)
     storage = get_storage_backend(effective_backend)
-    if storage.exists(storage_key):
-        storage.delete(storage_key)
-        return True
+    try:
+        if storage.exists(storage_key):
+            storage.delete(storage_key)
+            return True
+    except InvalidStoragePathError:
+        logger.warning("Rejected invalid storage path during file deletion.")
+        return False
     return False

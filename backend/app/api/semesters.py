@@ -6,11 +6,19 @@ from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from app.core.auth import get_current_user, require_teacher
+from app.core.auth import (
+    get_current_user,
+    get_teacher_authorized_assignments_in_class,
+    is_institutional_class,
+    is_institutional_semester,
+    is_institutional_teacher,
+    require_teacher,
+)
 from app.db.session import get_db
 from app.models.semester import Semester
 from app.models.classroom import Class, ClassEnrollment, Subject, generate_join_code
 from app.models.assignment import Assignment
+from app.models.institution import ClassSubjectTeacher
 from app.models.submission import Submission
 from app.models.user import User
 from app.schemas.semester import (
@@ -61,6 +69,47 @@ def calculate_days_left(due_dt: datetime) -> int:
     return diff.days
 
 
+def _authorize_teacher_semester_read_scope(
+    db: Session,
+    sem: Semester,
+    teacher_id: int,
+) -> tuple[bool, set[int]]:
+    """
+    Authorizes teacher read access to a semester and returns `(cst_only, cst_class_ids)`:
+    - Institutional semesters require at least one ClassSubjectTeacher row in sem.id and are strictly CST-scoped.
+    - Legacy semesters owned by `teacher_id` keep legacy scope (cst_only=False) while honoring CST overrides per subject.
+    - Co-teachers on legacy semesters receive strict CST scope (cst_only=True).
+    """
+    cst_class_ids = {
+        row[0]
+        for row in db.query(ClassSubjectTeacher.class_id)
+        .join(Class, Class.id == ClassSubjectTeacher.class_id)
+        .filter(
+            Class.semester_id == sem.id,
+            ClassSubjectTeacher.teacher_id == teacher_id,
+        )
+        .all()
+    }
+    if is_institutional_semester(sem):
+        if not cst_class_ids:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Access denied: You are not assigned to any subject in this semester.",
+            )
+        return True, cst_class_ids
+
+    if sem.teacher_id == teacher_id:
+        return False, cst_class_ids
+
+    if cst_class_ids:
+        return True, cst_class_ids
+
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Access denied: You do not own this semester.",
+    )
+
+
 def sanitize_csv_cell(val: Any) -> str:
     """Protects against CSV formula injection by prepending a single quote if string starts with formula tokens."""
     if val is None:
@@ -71,14 +120,83 @@ def sanitize_csv_cell(val: Any) -> str:
     return text
 
 
-def serialize_semester(sem: Semester, db: Session) -> SemesterResponse:
-    """Computes real aggregate metrics for a semester from active DB records."""
-    # 1. Subjects/classes count in this semester
-    classes = db.query(Class).filter(Class.semester_id == sem.id).all()
-    subject_count = len(classes)
-    class_ids = [c.id for c in classes]
+def _get_teacher_scoped_semester_data(
+    sem: Semester,
+    db: Session,
+    teacher_id: int,
+) -> tuple[List[Class], List[Assignment]]:
+    """
+    Returns `(classes, assignments)` in `sem` visible to `teacher_id`:
+    - Institutional semesters and non-owned semesters are strictly restricted
+      to classes/assignments where `teacher_id` holds ClassSubjectTeacher.
+    - Legacy owned semesters include owned/CST classes while excluding any
+      subject reassigned via ClassSubjectTeacher to another teacher.
+    """
+    cst_class_ids = {
+        row[0]
+        for row in db.query(ClassSubjectTeacher.class_id)
+        .join(Class, Class.id == ClassSubjectTeacher.class_id)
+        .filter(
+            Class.semester_id == sem.id,
+            ClassSubjectTeacher.teacher_id == teacher_id,
+        )
+        .all()
+    }
+    cst_only = is_institutional_semester(sem) or sem.teacher_id != teacher_id
 
-    # 2. Distinct enrolled students count across this semester's classes
+    if cst_only:
+        classes = (
+            db.query(Class)
+            .filter(Class.semester_id == sem.id, Class.id.in_(cst_class_ids))
+            .order_by(Class.id.asc())
+            .all()
+            if cst_class_ids
+            else []
+        )
+    else:
+        classes = db.query(Class).filter(Class.semester_id == sem.id).order_by(Class.id.asc()).all()
+
+    assignments: List[Assignment] = []
+    for c in classes:
+        if is_institutional_class(c) or c.teacher_id == teacher_id or c.id in cst_class_ids:
+            assignments.extend(get_teacher_authorized_assignments_in_class(db, c, teacher_id))
+
+    if not cst_only:
+        unclassed = (
+            db.query(Assignment)
+            .filter(Assignment.semester_id == sem.id, Assignment.class_id.is_(None))
+            .all()
+        )
+        assignments.extend(unclassed)
+
+    return classes, assignments
+
+
+def serialize_semester(
+    sem: Semester,
+    db: Session,
+    viewer_user: Optional[User] = None,
+) -> SemesterResponse:
+    """Computes real aggregate metrics for a semester from active DB records."""
+    if viewer_user is not None and viewer_user.role == "teacher":
+        classes, assignments = _get_teacher_scoped_semester_data(sem, db, viewer_user.id)
+        class_ids = [c.id for c in classes]
+    else:
+        # 1. Subjects/classes count in this semester
+        classes = db.query(Class).filter(Class.semester_id == sem.id).all()
+        class_ids = [c.id for c in classes]
+        assignments = (
+            db.query(Assignment)
+            .filter((Assignment.semester_id == sem.id) | (Assignment.class_id.in_(class_ids)))
+            .all()
+            if class_ids
+            else db.query(Assignment).filter(Assignment.semester_id == sem.id).all()
+        )
+
+    subject_count = len(classes)
+    assignment_count = len(assignments)
+
+    # 2. Distinct enrolled students count across visible semester classes
     student_count = (
         db.query(ClassEnrollment.student_id)
         .filter(ClassEnrollment.class_id.in_(class_ids))
@@ -88,29 +206,11 @@ def serialize_semester(sem: Semester, db: Session) -> SemesterResponse:
         else 0
     )
 
-    # 3. Total assignments in this semester
-    assignment_count = (
-        db.query(Assignment)
-        .filter((Assignment.semester_id == sem.id) | (Assignment.class_id.in_(class_ids)))
-        .count()
-        if class_ids
-        else db.query(Assignment).filter(Assignment.semester_id == sem.id).count()
-    )
-
-    # 4. Total submissions and completion rate
-    assignments = (
-        db.query(Assignment)
-        .filter((Assignment.semester_id == sem.id) | (Assignment.class_id.in_(class_ids)))
-        .all()
-        if class_ids
-        else db.query(Assignment).filter(Assignment.semester_id == sem.id).all()
-    )
+    # 3. Total submissions and completion rate across visible assignments
     assignment_ids = [a.id for a in assignments]
 
     submission_count = (
-        db.query(Submission)
-        .filter(Submission.assignment_id.in_(assignment_ids))
-        .count()
+        db.query(Submission).filter(Submission.assignment_id.in_(assignment_ids)).count()
         if assignment_ids
         else 0
     )
@@ -142,6 +242,7 @@ def serialize_semester(sem: Semester, db: Session) -> SemesterResponse:
         program=sem.program or "B.Tech CSE",
         teacher_id=sem.teacher_id,
         teacher_name=teacher_name,
+        academic_unit_id=sem.academic_unit_id,
         subject_count=subject_count,
         student_count=student_count,
         assignment_count=assignment_count,
@@ -168,8 +269,14 @@ def create_semester(
 ):
     """
     Creates an academic semester with validated name, academic year, and date range.
-    Only teachers can create semesters.
+    Only non-institutional teachers can create legacy semesters through this endpoint.
     """
+    if is_institutional_teacher(db, teacher.id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied: Institutional semesters are managed by your institution administrator.",
+        )
+
     clean_name = payload.name.strip()
     clean_year = payload.academic_year.strip()
 
@@ -221,11 +328,27 @@ def list_semesters(
     - Student: returns semesters for classes the student is enrolled in.
     """
     if current_user.role == "teacher":
-        query = db.query(Semester).filter(Semester.teacher_id == current_user.id)
+        cst_sem_ids = [
+            row[0]
+            for row in db.query(Class.semester_id)
+            .join(ClassSubjectTeacher, ClassSubjectTeacher.class_id == Class.id)
+            .filter(
+                ClassSubjectTeacher.teacher_id == current_user.id,
+                Class.semester_id.isnot(None),
+            )
+            .distinct()
+            .all()
+        ]
+        if cst_sem_ids:
+            query = db.query(Semester).filter(
+                (Semester.teacher_id == current_user.id) | (Semester.id.in_(cst_sem_ids))
+            )
+        else:
+            query = db.query(Semester).filter(Semester.teacher_id == current_user.id)
         if status_filter:
             query = query.filter(Semester.status == status_filter)
         semesters = query.order_by(Semester.start_date.desc(), Semester.id.desc()).all()
-    else:
+    elif current_user.role == "student":
         # Student enrolled classes -> semesters
         enrolled_class_ids = [
             row[0]
@@ -250,8 +373,13 @@ def list_semesters(
         if status_filter:
             query = query.filter(Semester.status == status_filter)
         semesters = query.order_by(Semester.start_date.desc(), Semester.id.desc()).all()
+    else:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied.",
+        )
 
-    return [serialize_semester(s, db) for s in semesters]
+    return [serialize_semester(s, db, viewer_user=current_user) for s in semesters]
 
 
 @router.get(
@@ -273,12 +401,22 @@ def get_semester(
         )
 
     if current_user.role == "teacher":
-        if sem.teacher_id != current_user.id:
+        has_cst_in_sem = (
+            db.query(ClassSubjectTeacher.id)
+            .join(Class, Class.id == ClassSubjectTeacher.class_id)
+            .filter(
+                Class.semester_id == id,
+                ClassSubjectTeacher.teacher_id == current_user.id,
+            )
+            .first()
+            is not None
+        )
+        if sem.teacher_id != current_user.id and not has_cst_in_sem:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Access denied: You do not own this semester.",
             )
-    else:
+    elif current_user.role == "student":
         # Verify student enrollment in any class of this semester
         enrolled = (
             db.query(ClassEnrollment)
@@ -291,8 +429,13 @@ def get_semester(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Access denied: You are not enrolled in any class in this semester.",
             )
+    else:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied.",
+        )
 
-    return serialize_semester(sem, db)
+    return serialize_semester(sem, db, viewer_user=current_user)
 
 
 @router.put(
@@ -312,6 +455,11 @@ def update_semester(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Semester with ID {id} not found.",
+        )
+    if is_institutional_semester(sem):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied: Institutional semesters are managed by your institution administrator.",
         )
     if sem.teacher_id != teacher.id:
         raise HTTPException(
@@ -361,7 +509,7 @@ def update_semester(
     db.commit()
     db.refresh(sem)
 
-    return serialize_semester(sem, db)
+    return serialize_semester(sem, db, viewer_user=teacher)
 
 
 @router.delete(
@@ -382,6 +530,11 @@ def delete_semester(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Semester with ID {id} not found.",
+        )
+    if is_institutional_semester(sem):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied: Institutional semesters are managed by your institution administrator.",
         )
     if sem.teacher_id != teacher.id:
         raise HTTPException(
@@ -439,6 +592,11 @@ def archive_semester(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Semester with ID {id} not found.",
         )
+    if is_institutional_semester(sem):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied: Institutional semesters are managed by your institution administrator.",
+        )
     if sem.teacher_id != teacher.id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -449,7 +607,7 @@ def archive_semester(
     db.commit()
     db.refresh(sem)
 
-    return serialize_semester(sem, db)
+    return serialize_semester(sem, db, viewer_user=teacher)
 
 
 @router.post(
@@ -471,6 +629,11 @@ def finalize_semester(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Semester with ID {id} not found.",
+        )
+    if is_institutional_semester(sem):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied: Institutional semesters are managed by your institution administrator.",
         )
     if sem.teacher_id != teacher.id:
         raise HTTPException(
@@ -510,7 +673,7 @@ def finalize_semester(
     db.commit()
     db.refresh(sem)
 
-    return serialize_semester(sem, db)
+    return serialize_semester(sem, db, viewer_user=teacher)
 
 
 @router.get(
@@ -539,19 +702,41 @@ def get_semester_dashboard(
         )
 
     # Verify authorization
+    cst_only = False
+    cst_class_ids: set[int] = set()
     if current_user.role == "teacher":
-        if sem.teacher_id != current_user.id:
+        cst_only, cst_class_ids = _authorize_teacher_semester_read_scope(db, sem, current_user.id)
+        all_cst_sem_ids = [
+            row[0]
+            for row in db.query(Class.semester_id)
+            .join(ClassSubjectTeacher, ClassSubjectTeacher.class_id == Class.id)
+            .filter(
+                ClassSubjectTeacher.teacher_id == current_user.id,
+                Class.semester_id.isnot(None),
+            )
+            .distinct()
+            .all()
+        ]
+        if all_cst_sem_ids:
+            available_sems = (
+                db.query(Semester)
+                .filter((Semester.teacher_id == current_user.id) | (Semester.id.in_(all_cst_sem_ids)))
+                .order_by(Semester.start_date.desc())
+                .all()
+            )
+        else:
+            available_sems = (
+                db.query(Semester)
+                .filter(Semester.teacher_id == current_user.id)
+                .order_by(Semester.start_date.desc())
+                .all()
+            )
+    else:
+        if current_user.role != "student":
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Access denied: You do not own this semester.",
+                detail="Access denied.",
             )
-        available_sems = (
-            db.query(Semester)
-            .filter(Semester.teacher_id == current_user.id)
-            .order_by(Semester.start_date.desc())
-            .all()
-        )
-    else:
         # Student enrollment check
         enrolled_class_ids = [
             row[0]
@@ -573,21 +758,40 @@ def get_semester_dashboard(
                 detail="Access denied: You are not enrolled in any class in this semester.",
             )
 
-    # Serialize selected semester
-    selected_semester = serialize_semester(sem, db)
-    serialized_available = [serialize_semester(s, db) for s in available_sems]
+    # Serialize selected semester scoped to caller
+    selected_semester = serialize_semester(sem, db, viewer_user=current_user)
+    serialized_available = [serialize_semester(s, db, viewer_user=current_user) for s in available_sems]
 
     # Classes/subjects in this semester
-    classes = db.query(Class).filter(Class.semester_id == sem.id).order_by(Class.id.asc()).all()
+    classes_query = db.query(Class).filter(Class.semester_id == sem.id)
+    if current_user.role == "teacher" and cst_only:
+        classes_query = classes_query.filter(Class.id.in_(cst_class_ids))
+    elif current_user.role == "student":
+        classes_query = classes_query.filter(Class.id.in_(enrolled_class_ids))
+    classes = classes_query.order_by(Class.id.asc()).all()
     class_ids = [c.id for c in classes]
 
     # Build Subject Cards
     subjects_data: List[SemesterSubjectSummary] = []
+    scoped_assignment_ids: List[int] = []
+    scoped_submission_count = 0
+    scoped_expected_submissions = 0
     for c in classes:
         c_student_count = db.query(ClassEnrollment).filter(ClassEnrollment.class_id == c.id).count()
-        c_assignments = db.query(Assignment).filter(Assignment.class_id == c.id).all()
+        if current_user.role == "teacher":
+            if is_institutional_class(c) or c.teacher_id == current_user.id or c.id in cst_class_ids:
+                c_assignments = get_teacher_authorized_assignments_in_class(db, c, current_user.id)
+            else:
+                c_assignments = []
+        else:
+            c_assignments = (
+                db.query(Assignment)
+                .filter(Assignment.class_id == c.id, Assignment.status != "draft")
+                .all()
+            )
         c_assignment_count = len(c_assignments)
         c_assignment_ids = [a.id for a in c_assignments]
+        scoped_assignment_ids.extend(c_assignment_ids)
 
         c_submissions_count = (
             db.query(Submission).filter(Submission.assignment_id.in_(c_assignment_ids)).count()
@@ -596,6 +800,8 @@ def get_semester_dashboard(
         )
 
         c_expected = c_student_count * c_assignment_count
+        scoped_submission_count += c_submissions_count
+        scoped_expected_submissions += c_expected
         rate = round((c_submissions_count / c_expected * 100), 0) if c_expected > 0 else 0.0
         if rate > 100.0:
             rate = 100.0
@@ -614,12 +820,18 @@ def get_semester_dashboard(
         )
 
     # Recent submissions in this semester
-    assignment_ids = [
-        a.id
-        for a in db.query(Assignment.id)
-        .filter((Assignment.semester_id == sem.id) | (Assignment.class_id.in_(class_ids)))
-        .all()
-    ] if class_ids else [a.id for a in db.query(Assignment.id).filter(Assignment.semester_id == sem.id).all()]
+    if current_user.role == "teacher" and not cst_only:
+        assignment_ids = list({
+            *scoped_assignment_ids,
+            *[
+                a.id
+                for a in db.query(Assignment.id)
+                .filter(Assignment.semester_id == sem.id, Assignment.class_id.is_(None))
+                .all()
+            ],
+        })
+    else:
+        assignment_ids = scoped_assignment_ids
 
     recent_submissions_data = []
     if assignment_ids:
@@ -701,13 +913,29 @@ def get_semester_dashboard(
                 "badge_urgency": badge_urgency,
             })
 
-    stats = {
-        "subject_count": selected_semester.subject_count,
-        "assignment_count": selected_semester.assignment_count,
-        "submission_count": selected_semester.submission_count,
-        "completion_rate": selected_semester.completion_rate,
-        "completion_rate_label": f"{int(selected_semester.completion_rate)}%",
-    }
+    if current_user.role == "teacher" and cst_only:
+        scoped_rate = (
+            round((scoped_submission_count / scoped_expected_submissions) * 100, 1)
+            if scoped_expected_submissions > 0
+            else 0.0
+        )
+        if scoped_rate > 100.0:
+            scoped_rate = 100.0
+        stats = {
+            "subject_count": len(classes),
+            "assignment_count": len(scoped_assignment_ids),
+            "submission_count": scoped_submission_count,
+            "completion_rate": scoped_rate,
+            "completion_rate_label": f"{int(scoped_rate)}%",
+        }
+    else:
+        stats = {
+            "subject_count": selected_semester.subject_count,
+            "assignment_count": selected_semester.assignment_count,
+            "submission_count": selected_semester.submission_count,
+            "completion_rate": selected_semester.completion_rate,
+            "completion_rate_label": f"{int(selected_semester.completion_rate)}%",
+        }
 
     return SemesterDashboardResponse(
         selected_semester=selected_semester,
@@ -737,12 +965,10 @@ def list_semester_subjects(
             detail=f"Semester with ID {id} not found.",
         )
 
+    cst_only = False
+    cst_class_ids: set[int] = set()
     if current_user.role == "teacher":
-        if sem.teacher_id != current_user.id:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Access denied: You do not own this semester.",
-            )
+        cst_only, cst_class_ids = _authorize_teacher_semester_read_scope(db, sem, current_user.id)
     else:
         enrolled_in_sem = (
             db.query(ClassEnrollment)
@@ -756,12 +982,18 @@ def list_semester_subjects(
                 detail="Access denied: You are not enrolled in any class in this semester.",
             )
 
-    classes = db.query(Class).filter(Class.semester_id == id).order_by(Class.id.asc()).all()
+    classes_query = db.query(Class).filter(Class.semester_id == id)
+    if current_user.role == "teacher" and cst_only:
+        classes_query = classes_query.filter(Class.id.in_(cst_class_ids))
+    classes = classes_query.order_by(Class.id.asc()).all()
     # Serialize classes using the existing serialize_class pattern
     results = []
     for cls in classes:
         st_count = db.query(ClassEnrollment).filter(ClassEnrollment.class_id == cls.id).count()
-        as_count = db.query(Assignment).filter(Assignment.class_id == cls.id).count()
+        if current_user.role == "teacher":
+            as_count = len(get_teacher_authorized_assignments_in_class(db, cls, current_user.id))
+        else:
+            as_count = db.query(Assignment).filter(Assignment.class_id == cls.id).count()
         results.append(
             ClassResponse(
                 id=cls.id,
@@ -772,6 +1004,7 @@ def list_semester_subjects(
                 teacher_name=cls.teacher.full_name if cls.teacher else None,
                 semester_id=cls.semester_id,
                 semester_name=sem.name,
+                academic_unit_id=cls.academic_unit_id,
                 student_count=st_count,
                 assignment_count=as_count,
                 created_at=cls.created_at,
@@ -794,7 +1027,15 @@ def create_semester_subject(
     db: Session = Depends(get_db),
 ):
     """Creates a subject (Class entity) explicitly linked to this semester."""
-    sem = db.query(Semester).filter(Semester.id == id, Semester.teacher_id == teacher.id).first()
+    sem = (
+        db.query(Semester)
+        .filter(
+            Semester.id == id,
+            Semester.teacher_id == teacher.id,
+            Semester.academic_unit_id.is_(None),
+        )
+        .first()
+    )
     if not sem:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -876,9 +1117,8 @@ def get_subject_performance(
 
     is_teacher = current_user.role == "teacher"
     if is_teacher:
-        if cls.teacher_id != current_user.id:
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied: You do not own this subject.")
-    else:
+        assignments = get_teacher_authorized_assignments_in_class(db, cls, current_user.id)
+    elif current_user.role == "student":
         is_enrolled = (
             db.query(ClassEnrollment)
             .filter(
@@ -892,9 +1132,13 @@ def get_subject_performance(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Access denied: You are not enrolled in this subject.",
             )
+        assignments = db.query(Assignment).filter(Assignment.class_id == subject_id, Assignment.status != "draft").all()
+    else:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied.",
+        )
 
-    # All assignments for this subject
-    assignments = db.query(Assignment).filter(Assignment.class_id == subject_id).all()
     total_assignments = len(assignments)
     assignment_ids = [a.id for a in assignments]
     max_marks_map = {a.id: (float(a.max_marks) if a.max_marks else 100.0) for a in assignments}
@@ -1017,12 +1261,14 @@ def get_semester_report(
     if not sem:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Semester not found.")
 
-    if sem.teacher_id != teacher.id:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied: You do not own this semester.")
+    cst_only, cst_class_ids = _authorize_teacher_semester_read_scope(db, sem, teacher.id)
 
-    serialized_sem = serialize_semester(sem, db)
+    serialized_sem = serialize_semester(sem, db, viewer_user=teacher)
 
-    classes = db.query(Class).filter(Class.semester_id == id).order_by(Class.id.asc()).all()
+    classes_query = db.query(Class).filter(Class.semester_id == id)
+    if cst_only:
+        classes_query = classes_query.filter(Class.id.in_(cst_class_ids))
+    classes = classes_query.order_by(Class.id.asc()).all()
     class_ids = [c.id for c in classes]
 
     subject_performances = []
@@ -1030,9 +1276,15 @@ def get_semester_report(
     has_any_incomplete = False
 
     all_valid_class_scores = []
+    scoped_assignment_ids_total = 0
+    scoped_submission_count_total = 0
+    scoped_expected_total = 0
 
     for c in classes:
-        c_assignments = db.query(Assignment).filter(Assignment.class_id == c.id).all()
+        if is_institutional_class(c) or c.teacher_id == teacher.id or c.id in cst_class_ids:
+            c_assignments = get_teacher_authorized_assignments_in_class(db, c, teacher.id)
+        else:
+            c_assignments = []
         c_assignment_ids = [a.id for a in c_assignments]
         max_marks_map = {a.id: (float(a.max_marks) if a.max_marks else 100.0) for a in c_assignments}
 
@@ -1042,6 +1294,12 @@ def get_semester_report(
             .filter(ClassEnrollment.class_id == c.id)
             .all()
         )
+        scoped_assignment_ids_total += len(c_assignments)
+        scoped_expected_total += len(enrollments) * len(c_assignments)
+        if c_assignment_ids:
+            scoped_submission_count_total += (
+                db.query(Submission).filter(Submission.assignment_id.in_(c_assignment_ids)).count()
+            )
 
         subject_valid_scores = []
         for enrollment, user in enrollments:
@@ -1131,18 +1389,47 @@ def get_semester_report(
     for idx, st in enumerate(top_students):
         st["rank"] = idx + 1
 
-    summary = {
-        "total_students": serialized_sem.student_count,
-        "total_assignments": serialized_sem.assignment_count,
-        "average_score": overall_avg_score,
-        "average_score_label": f"{int(overall_avg_score)}%" if overall_avg_score > 0 else "N/A",
-        "completion_rate": serialized_sem.completion_rate,
-        "completion_rate_label": f"{int(serialized_sem.completion_rate)}%",
-        "is_finalized": sem.is_finalized,
-        "finalized_at": sem.finalized_at.isoformat() if sem.finalized_at else None,
-        "has_incomplete_assessments": has_any_incomplete,
-        "status_label": "Finalized (Official)" if sem.is_finalized else "Provisional (In Progress)",
-    }
+    if cst_only:
+        scoped_students = (
+            db.query(ClassEnrollment.student_id)
+            .filter(ClassEnrollment.class_id.in_(class_ids))
+            .distinct()
+            .count()
+            if class_ids
+            else 0
+        )
+        scoped_comp = (
+            round((scoped_submission_count_total / scoped_expected_total) * 100, 1)
+            if scoped_expected_total > 0
+            else 0.0
+        )
+        if scoped_comp > 100.0:
+            scoped_comp = 100.0
+        summary = {
+            "total_students": scoped_students,
+            "total_assignments": scoped_assignment_ids_total,
+            "average_score": overall_avg_score,
+            "average_score_label": f"{int(overall_avg_score)}%" if overall_avg_score > 0 else "N/A",
+            "completion_rate": scoped_comp,
+            "completion_rate_label": f"{int(scoped_comp)}%",
+            "is_finalized": sem.is_finalized,
+            "finalized_at": sem.finalized_at.isoformat() if sem.finalized_at else None,
+            "has_incomplete_assessments": has_any_incomplete,
+            "status_label": "Finalized (Official)" if sem.is_finalized else "Provisional (In Progress)",
+        }
+    else:
+        summary = {
+            "total_students": serialized_sem.student_count,
+            "total_assignments": serialized_sem.assignment_count,
+            "average_score": overall_avg_score,
+            "average_score_label": f"{int(overall_avg_score)}%" if overall_avg_score > 0 else "N/A",
+            "completion_rate": serialized_sem.completion_rate,
+            "completion_rate_label": f"{int(serialized_sem.completion_rate)}%",
+            "is_finalized": sem.is_finalized,
+            "finalized_at": sem.finalized_at.isoformat() if sem.finalized_at else None,
+            "has_incomplete_assessments": has_any_incomplete,
+            "status_label": "Finalized (Official)" if sem.is_finalized else "Provisional (In Progress)",
+        }
 
     return SemesterReportResponse(
         semester=serialized_sem,

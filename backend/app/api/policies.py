@@ -1,9 +1,15 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
-from app.core.auth import get_current_user, require_teacher, require_class_teacher, require_assignment_teacher
+from app.core.auth import (
+    get_current_user,
+    is_institutional_class,
+    require_assignment_teacher,
+    require_teacher,
+)
 from app.db.session import get_db
 from app.models.classroom import Class, ClassEnrollment
+from app.models.institution import ClassSubjectTeacher
 from app.models.assignment import Assignment
 from app.models.user import User
 from app.schemas.policy import (
@@ -12,7 +18,7 @@ from app.schemas.policy import (
     EffectivePolicy,
 )
 from app.services.policy_service import (
-    get_or_create_class_policy,
+    apply_class_policy_update,
     get_class_policy as get_policy_row,
     resolve_effective_policy,
 )
@@ -37,10 +43,29 @@ def get_class_policy(
             detail=f"Class with ID {class_id} not found.",
         )
 
-    # Scope read access: owning teacher, or students enrolled in the class.
+    # Scope read access: assigned/owning teacher, or students enrolled in the class.
     if current_user.role == "teacher":
-        require_class_teacher(db, class_id, current_user)
-    else:
+        has_cst = (
+            db.query(ClassSubjectTeacher.id)
+            .filter(
+                ClassSubjectTeacher.class_id == class_id,
+                ClassSubjectTeacher.teacher_id == current_user.id,
+            )
+            .first()
+            is not None
+        )
+        if is_institutional_class(cls):
+            if not has_cst:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Access denied: You are not assigned to this class.",
+                )
+        elif cls.teacher_id != current_user.id and not has_cst:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Access denied: You do not own this class.",
+            )
+    elif current_user.role == "student":
         is_enrolled = (
             db.query(ClassEnrollment)
             .filter(ClassEnrollment.class_id == class_id, ClassEnrollment.student_id == current_user.id)
@@ -51,6 +76,11 @@ def get_class_policy(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="You are not enrolled in this class.",
             )
+    else:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied.",
+        )
 
     # Read-only: never create a policy row on GET. 404 until a PUT sets one.
     policy = get_policy_row(db, class_id)
@@ -65,7 +95,7 @@ def get_class_policy(
 @router.put(
     "/classes/{class_id}/policy",
     response_model=ClassPolicyResponse,
-    summary="Update class academic policy defaults (Teacher only)",
+    summary="Update class academic policy defaults (Teacher only for legacy classes)",
 )
 def update_class_policy(
     class_id: int,
@@ -80,47 +110,18 @@ def update_class_policy(
             detail=f"Class with ID {class_id} not found.",
         )
 
+    if is_institutional_class(cls):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied: Institutional class policies can only be modified by an authorized Admin.",
+        )
     if cls.teacher_id != teacher.id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Access denied: Only the teacher of this class can modify its policy.",
         )
 
-    policy = get_or_create_class_policy(db, class_id)
-
-    next_require_sign = (
-        payload.require_physical_sign
-        if payload.require_physical_sign is not None
-        else policy.require_physical_sign
-    )
-    if payload.block_grading_until_verified is True and not next_require_sign:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="block_grading_until_verified cannot be enabled when require_physical_sign is disabled.",
-        )
-
-    if payload.require_physical_sign is not None:
-        policy.require_physical_sign = payload.require_physical_sign
-        if not payload.require_physical_sign and payload.block_grading_until_verified is None:
-            policy.block_grading_until_verified = False
-    if payload.block_grading_until_verified is not None:
-        policy.block_grading_until_verified = payload.block_grading_until_verified
-    if payload.allow_late is not None:
-        policy.allow_late = payload.allow_late
-    if payload.grace_period_minutes is not None:
-        policy.grace_period_minutes = payload.grace_period_minutes
-    if payload.late_penalty_percent is not None:
-        policy.late_penalty_percent = payload.late_penalty_percent
-    if payload.resubmission_policy is not None:
-        policy.resubmission_policy = payload.resubmission_policy
-    if payload.show_public_leaderboard is not None:
-        policy.show_public_leaderboard = payload.show_public_leaderboard
-    if payload.leaderboard_top_n is not None:
-        policy.leaderboard_top_n = payload.leaderboard_top_n
-
-    db.commit()
-    db.refresh(policy)
-    return policy
+    return apply_class_policy_update(db, class_id, payload)
 
 
 @router.get(
@@ -147,7 +148,7 @@ def get_effective_policy_endpoint(
 
     if current_user.role == "teacher":
         require_assignment_teacher(db, assignment, current_user)
-    else:
+    elif current_user.role == "student":
         if not assignment.class_id:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
@@ -166,6 +167,11 @@ def get_effective_policy_endpoint(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="You are not enrolled in this class.",
             )
+    else:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied.",
+        )
 
     return resolve_effective_policy(db, assignment_id=assignment.id)
 

@@ -40,9 +40,11 @@ export interface ClassOption {
   name: string;
   description: string | null;
   join_code: string;
-  teacher_id: number;
+  teacher_id: number | null;
   teacher_name: string | null;
   semester_id: number | null;
+  semester_name?: string | null;
+  academic_unit_id?: number | null;
   student_count: number;
   assignment_count: number;
 }

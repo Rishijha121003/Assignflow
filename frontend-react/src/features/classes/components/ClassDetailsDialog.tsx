@@ -1,17 +1,23 @@
 import { BookOpen, Check, Copy, FileText, Plus, Users } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { Badge, EmptyState, ErrorState, LoadingState } from "@/components/ui/StateFeedback";
+import { AuthContext } from "@/features/auth/useAuth";
+import { ClassPolicyPanel } from "@/features/policies/components/ClassPolicyPanel";
+import { ApiError } from "@/lib/api/client";
 import {
   useClassAssignments,
   useClassStudents,
   useClassSubjects,
   useCreateClassSubject,
 } from "../hooks/useClasses";
-import { ClassPolicyPanel } from "@/features/policies/components/ClassPolicyPanel";
-import type { ClassResponse } from "../types/class";
+import {
+  canTeacherManageClass,
+  isInstitutionalClass,
+  type ClassResponse,
+} from "../types/class";
 
 interface ClassDetailsDialogProps {
   cls: ClassResponse | null;
@@ -19,7 +25,19 @@ interface ClassDetailsDialogProps {
   onClose: () => void;
 }
 
+function getAccessErrorMessage(err: Error): string {
+  if (err instanceof ApiError && err.status === 403) {
+    return "Access restricted: You are not assigned to this class or its subjects.";
+  }
+  return err.message;
+}
+
 export function ClassDetailsDialog({ cls, isTeacher, onClose }: ClassDetailsDialogProps) {
+  const auth = useContext(AuthContext);
+  const currentUserId = auth?.user?.id;
+  const institutional = isInstitutionalClass(cls);
+  const canManageLegacy = isTeacher && !institutional && canTeacherManageClass(cls, currentUserId);
+
   const classId = cls?.id ?? null;
   const studentsQuery = useClassStudents(classId, Boolean(cls) && isTeacher);
   const subjectsQuery = useClassSubjects(classId, Boolean(cls));
@@ -50,6 +68,7 @@ export function ClassDetailsDialog({ cls, isTeacher, onClose }: ClassDetailsDial
 
   const handleAddSubject = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canManageLegacy) return;
     setSubjectError(null);
     const trimmed = subjectName.trim();
     if (!trimmed) {
@@ -73,11 +92,14 @@ export function ClassDetailsDialog({ cls, isTeacher, onClose }: ClassDetailsDial
       className="max-w-3xl"
     >
       <div className="space-y-5">
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200/80 bg-slate-50/75 px-4 py-3">
-          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-[14px] border border-[#E4E8F2] bg-[#F4F6FB] px-4 py-3">
+          <div className="flex flex-wrap items-center gap-2 text-xs text-[#5C6278]">
+            {institutional && isTeacher ? (
+              <Badge tone="lavender">Institution Managed</Badge>
+            ) : null}
             {cls.semester_name ? <Badge tone="blue">{cls.semester_name}</Badge> : null}
             {!isTeacher && cls.teacher_name ? (
-              <Badge tone="emerald">Instructor: {cls.teacher_name}</Badge>
+              <Badge tone="mint">Instructor: {cls.teacher_name}</Badge>
             ) : null}
             <span>{cls.student_count} students</span>
             <span>&middot;</span>
@@ -86,12 +108,12 @@ export function ClassDetailsDialog({ cls, isTeacher, onClose }: ClassDetailsDial
 
           {isTeacher ? (
             <div className="flex items-center gap-2">
-              <span className="text-xs font-semibold text-slate-500">Invite Code:</span>
-              <code className="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-extrabold tracking-wider text-emerald-900">
+              <span className="text-xs font-semibold text-[#5C6278]">Invite Code:</span>
+              <code className="rounded-full border border-[#E4E8F2] bg-[#E0F7E6] px-2.5 py-0.5 font-mono text-xs font-semibold tracking-wider text-[#116530]">
                 {cls.join_code}
               </code>
               <Button type="button" variant="secondary" size="sm" onClick={() => void handleCopyCode()}>
-                {copied ? <Check className="h-3.5 w-3.5 text-emerald-700" /> : <Copy className="h-3.5 w-3.5" />}
+                {copied ? <Check className="h-3.5 w-3.5 text-[#116530]" /> : <Copy className="h-3.5 w-3.5" />}
                 {copied ? "Copied" : "Copy"}
               </Button>
             </div>
@@ -101,14 +123,21 @@ export function ClassDetailsDialog({ cls, isTeacher, onClose }: ClassDetailsDial
         <div className="space-y-2.5">
           <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
             <BookOpen className="h-4 w-4 text-emerald-700" />
-            Subjects ({subjectsQuery.data?.length ?? 0})
+            {institutional && isTeacher ? "Assigned Subjects" : "Subjects"} ({subjectsQuery.data?.length ?? 0})
           </h3>
           {subjectsQuery.isLoading ? (
             <LoadingState message="Loading subjects..." />
           ) : subjectsQuery.isError ? (
-            <ErrorState message={subjectsQuery.error.message} />
+            <ErrorState
+              message={getAccessErrorMessage(subjectsQuery.error)}
+              onRetry={() => void subjectsQuery.refetch()}
+            />
           ) : !subjectsQuery.data?.length ? (
-            <p className="text-xs text-slate-500">No subjects added to this class yet.</p>
+            <p className="text-xs text-slate-500">
+              {institutional && isTeacher
+                ? "No subjects are currently assigned to you in this class."
+                : "No subjects added to this class yet."}
+            </p>
           ) : (
             <div className="flex flex-wrap gap-2">
               {subjectsQuery.data.map((sub) => (
@@ -119,7 +148,7 @@ export function ClassDetailsDialog({ cls, isTeacher, onClose }: ClassDetailsDial
             </div>
           )}
 
-          {isTeacher ? (
+          {canManageLegacy ? (
             <form onSubmit={(e) => void handleAddSubject(e)} className="flex flex-col sm:flex-row sm:flex-wrap gap-2 pt-1">
               <input
                 type="text"
@@ -154,7 +183,7 @@ export function ClassDetailsDialog({ cls, isTeacher, onClose }: ClassDetailsDial
               <LoadingState message="Loading enrolled students..." />
             ) : studentsQuery.isError ? (
               <ErrorState
-                message={studentsQuery.error.message}
+                message={getAccessErrorMessage(studentsQuery.error)}
                 onRetry={() => void studentsQuery.refetch()}
               />
             ) : !studentsQuery.data?.length ? (
@@ -194,7 +223,7 @@ export function ClassDetailsDialog({ cls, isTeacher, onClose }: ClassDetailsDial
               Class Assignments ({assignmentsQuery.data?.length ?? 0})
             </h3>
             <Link
-              to="/assignments"
+              to={`/assignments?class_id=${cls.id}`}
               className="inline-flex min-h-11 sm:min-h-0 items-center text-xs font-semibold text-emerald-700 hover:underline"
             >
               Open Assignments &rarr;
@@ -203,7 +232,10 @@ export function ClassDetailsDialog({ cls, isTeacher, onClose }: ClassDetailsDial
           {assignmentsQuery.isLoading ? (
             <LoadingState message="Loading class assignments..." />
           ) : assignmentsQuery.isError ? (
-            <ErrorState message={assignmentsQuery.error.message} />
+            <ErrorState
+              message={getAccessErrorMessage(assignmentsQuery.error)}
+              onRetry={() => void assignmentsQuery.refetch()}
+            />
           ) : !assignmentsQuery.data?.length ? (
             <p className="text-xs text-slate-500">No assignments published in this class yet.</p>
           ) : (
@@ -230,7 +262,12 @@ export function ClassDetailsDialog({ cls, isTeacher, onClose }: ClassDetailsDial
           )}
         </div>
 
-        <ClassPolicyPanel classId={cls.id} isTeacher={isTeacher} />
+        <ClassPolicyPanel
+          classId={cls.id}
+          isTeacher={isTeacher}
+          isInstitutional={institutional}
+          canEdit={canManageLegacy}
+        />
       </div>
     </Dialog>
   );

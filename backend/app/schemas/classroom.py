@@ -28,10 +28,11 @@ class ClassResponse(BaseModel):
     name: str
     description: Optional[str] = None
     join_code: str
-    teacher_id: int
+    teacher_id: Optional[int] = None
     teacher_name: Optional[str] = None
     semester_id: Optional[int] = None
     semester_name: Optional[str] = None
+    academic_unit_id: Optional[int] = None
     student_count: int = 0
     assignment_count: int = 0
     created_at: datetime

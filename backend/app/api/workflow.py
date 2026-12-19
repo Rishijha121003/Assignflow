@@ -6,10 +6,19 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from app.core.auth import get_current_user, require_teacher, require_student
+from app.core.auth import (
+    get_current_user,
+    is_institutional_class,
+    is_teacher_owner_of_assignment,
+    require_student,
+    require_teacher,
+    resolve_authoritative_assignment_teacher_id,
+    verify_teacher_can_manage_class_subject,
+)
 from app.db.session import get_db
 from app.models.assignment import Assignment
-from app.models.classroom import Class, ClassEnrollment
+from app.models.classroom import Class, ClassEnrollment, Subject
+from app.models.institution import ClassSubjectTeacher
 from app.models.correction import GradeCorrection, SubmissionHistory
 from app.models.extension import DeadlineExtension
 from app.models.finalization import FinalizedResult
@@ -35,18 +44,13 @@ from app.services.notification_service import create_notification
 router = APIRouter(tags=["workflow"])
 
 
-def verify_teacher_assignment_ownership(assignment: Assignment, teacher_id: int, db: Session):
-    """Verifies that the teacher owns the assignment directly or via class ownership."""
-    if assignment.created_by_id == teacher_id:
-        return
-    if assignment.class_id:
-        cls = db.query(Class).filter(Class.id == assignment.class_id, Class.teacher_id == teacher_id).first()
-        if cls:
-            return
-    raise HTTPException(
-        status_code=status.HTTP_403_FORBIDDEN,
-        detail="You do not have permission to manage this assignment.",
-    )
+def verify_teacher_assignment_ownership(assignment: Optional[Assignment], teacher_id: int, db: Session):
+    """Verifies that the teacher owns the assignment via class-subject assignment or legacy ownership."""
+    if not is_teacher_owner_of_assignment(db, assignment, teacher_id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not have permission to manage this assignment.",
+        )
 
 
 def verify_teacher_class_ownership(class_id: int, teacher_id: int, db: Session) -> Class:
@@ -242,10 +246,13 @@ def get_submission_history(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Submission not found")
 
     # Authorize: student must be owner, or teacher must own assignment
-    if current_user.role == "student" and submission.student_id != current_user.id:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+    if current_user.role == "student":
+        if submission.student_id != current_user.id:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
     elif current_user.role == "teacher":
         verify_teacher_assignment_ownership(submission.assignment, current_user.id, db)
+    else:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
 
     history = (
         db.query(SubmissionHistory)
@@ -369,10 +376,13 @@ def get_grade_corrections(
     if not submission:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Submission not found")
 
-    if current_user.role == "student" and submission.student_id != current_user.id:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+    if current_user.role == "student":
+        if submission.student_id != current_user.id:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
     elif current_user.role == "teacher":
         verify_teacher_assignment_ownership(submission.assignment, current_user.id, db)
+    else:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
 
     corrections = (
         db.query(GradeCorrection)
@@ -444,10 +454,8 @@ def request_reevaluation(
     db.commit()
     db.refresh(reeval)
 
-    # Notify teacher
-    teacher_id = submission.assignment.created_by_id
-    if not teacher_id and submission.assignment.classroom:
-        teacher_id = submission.assignment.classroom.teacher_id
+    # Notify authoritative teacher (ClassSubjectTeacher if assigned, else legacy fallback; never obsolete/unassigned)
+    teacher_id = resolve_authoritative_assignment_teacher_id(db, submission.assignment)
     if teacher_id:
         create_notification(
             db=db,
@@ -597,6 +605,42 @@ def decide_reevaluation(
     )
 
 
+def _verify_teacher_subject_name_access(
+    db: Session,
+    class_id: int,
+    subject_name: str,
+    teacher_id: int,
+) -> Class:
+    cls = db.query(Class).filter(Class.id == class_id).first()
+    if not cls:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Class not found")
+
+    subj = (
+        db.query(Subject)
+        .filter(
+            Subject.class_id == class_id,
+            func.lower(Subject.name) == subject_name.strip().lower(),
+        )
+        .first()
+    )
+    if is_institutional_class(cls):
+        if subj is None:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="You do not have permission to manage this subject.",
+            )
+        verify_teacher_can_manage_class_subject(db, cls, subj.id, teacher_id)
+        return cls
+
+    if subj is not None:
+        verify_teacher_can_manage_class_subject(db, cls, subj.id, teacher_id)
+        return cls
+
+    if cls.teacher_id != teacher_id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You do not own this class")
+    return cls
+
+
 # ---------------------------------------------------------
 # Feature 17: Explicit Subject Finalization & Audit Trail
 # ---------------------------------------------------------
@@ -612,7 +656,7 @@ def finalize_subject_results(
     teacher: User = Depends(require_teacher),
     db: Session = Depends(get_db),
 ):
-    cls = verify_teacher_class_ownership(class_id, teacher.id, db)
+    cls = _verify_teacher_subject_name_access(db, class_id, subject, teacher.id)
 
     # Find assignments for this class and subject matching required_units
     assignments = (
@@ -791,9 +835,10 @@ def get_finalized_results(
         )
         if not enr:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not enrolled in this class")
+    elif current_user.role == "teacher":
+        _verify_teacher_subject_name_access(db, class_id, subject, current_user.id)
     else:
-        if cls.teacher_id != current_user.id:
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You do not own this class")
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
 
     record = (
         db.query(FinalizedResult)

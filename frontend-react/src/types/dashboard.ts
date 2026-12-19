@@ -46,6 +46,19 @@ export interface TeacherClassItem {
   student_count: number;
   assignment_count: number;
   join_code: string;
+  subjects?: string[];
+}
+
+export interface TeacherAssignedClassSubject {
+  class_id: number;
+  class_name: string;
+  join_code: string;
+  semester_id: number | null;
+  academic_unit_id: number | null;
+  subject_id: number;
+  subject_name: string;
+  student_count: number;
+  assignment_count: number;
 }
 
 export interface TeacherUpcomingDeadline {
@@ -77,6 +90,7 @@ export interface TeacherDashboardResponse {
   recent_submissions: TeacherRecentSubmission[];
   submissions_overview: TeacherSubmissionsOverview;
   my_classes: TeacherClassItem[];
+  assigned_class_subjects?: TeacherAssignedClassSubject[];
   upcoming_deadlines: TeacherUpcomingDeadline[];
   grading_queue: TeacherGradingQueueItem[];
 }

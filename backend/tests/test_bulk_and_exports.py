@@ -826,6 +826,8 @@ def test_settings_production_validation():
         ENVIRONMENT="production",
         DEBUG=False,
         SECRET_KEY="a-very-secure-random-custom-production-key-9999",
+        MFA_ENCRYPTION_KEY="a-dedicated-mfa-encryption-key-for-prod-9999",
+        FRONTEND_BASE_URL="https://assignflow.college.edu",
         ALLOWED_ORIGINS="https://assignflow.college.edu",
     )
     assert valid_prod.ENVIRONMENT == "production"
@@ -879,6 +881,8 @@ def test_settings_staging_validation():
         ENVIRONMENT="staging",
         DEBUG=False,
         SECRET_KEY="a-very-secure-random-custom-staging-key-9999",
+        MFA_ENCRYPTION_KEY="a-dedicated-mfa-encryption-key-for-staging-9999",
+        FRONTEND_BASE_URL="https://staging.assignflow.example.edu",
         ALLOWED_ORIGINS="https://staging.assignflow.example.edu",
     )
     assert valid_staging.ENVIRONMENT == "staging"

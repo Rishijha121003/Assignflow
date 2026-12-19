@@ -15,10 +15,16 @@ export class ApiError extends Error {
 const TOKEN_STORAGE_KEY = "assignflow_token";
 
 const EXCLUDED_AUTH_PATHS = new Set([
+  "/api/auth/config",
   "/api/auth/login",
+  "/api/auth/mfa/verify-login",
   "/api/auth/register",
   "/api/auth/logout",
   "/api/auth/me",
+  "/api/auth/forgot-password",
+  "/api/auth/reset-password",
+  "/api/auth/activate",
+  "/api/auth/tokens/validate",
 ]);
 
 let unauthorizedHandler: (() => void) | null = null;
@@ -99,6 +105,9 @@ export async function apiFetch<T>(url: string, options: RequestInit = {}): Promi
   const token = getStoredToken();
   if (token && !headers.has("Authorization")) {
     headers.set("Authorization", `Bearer ${token}`);
+  }
+  if (!headers.has("X-Requested-With")) {
+    headers.set("X-Requested-With", "XMLHttpRequest");
   }
   if (options.body && !(options.body instanceof FormData) && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");

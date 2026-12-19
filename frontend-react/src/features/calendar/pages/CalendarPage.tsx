@@ -10,6 +10,7 @@ import {
   useMySubmissionsList,
 } from "@/features/assignments/hooks/useAssignments";
 import type { AssignmentResponse, StudentSubmissionListItem } from "@/features/assignments/types/assignment";
+import { AccessRestrictedView } from "@/features/auth/ProtectedRoute";
 import { useAuth } from "@/features/auth/useAuth";
 import {
   buildMonthGrid,
@@ -24,11 +25,12 @@ const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
 
 export function CalendarPage() {
   const { user } = useAuth();
+  const isAcademicRole = user?.role === "teacher" || user?.role === "student";
   const isTeacher = user?.role === "teacher";
 
-  const assignmentsQuery = useAssignmentsList(Boolean(user));
-  const classesQuery = useAssignmentClasses(Boolean(user));
-  const mySubmissionsQuery = useMySubmissionsList(!isTeacher && Boolean(user));
+  const assignmentsQuery = useAssignmentsList(Boolean(user && isAcademicRole));
+  const classesQuery = useAssignmentClasses(Boolean(user && isAcademicRole));
+  const mySubmissionsQuery = useMySubmissionsList(user?.role === "student" && Boolean(user));
 
   const today = useMemo(() => new Date(), []);
   const todayKey = useMemo(() => toLocalDateKey(today), [today]);
@@ -115,6 +117,10 @@ export function CalendarPage() {
     }
     return isPast ? { label: "Overdue", tone: "red" } : { label: "Upcoming", tone: "blue" };
   };
+
+  if (!isAcademicRole) {
+    return <AccessRestrictedView role={user?.role} />;
+  }
 
   return (
     <div className="space-y-4 sm:space-y-6">

@@ -1,7 +1,10 @@
+import logging
 from typing import Generator
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker, declarative_base
 from app.core.config import settings
+
+logger = logging.getLogger("assignflow.db")
 
 # Create the SQLAlchemy engine using DATABASE_URL from settings
 _engine_kwargs = {
@@ -42,8 +45,9 @@ def ping_db() -> dict:
                 "connected": result == 1,
                 "message": "Database connection healthy",
             }
-    except Exception as exc:
+    except Exception:
+        logger.exception("Database health check failed.")
         return {
             "connected": False,
-            "message": f"Database connection error: {str(exc)}",
+            "message": "Database connection unavailable",
         }
