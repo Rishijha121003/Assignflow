@@ -259,7 +259,7 @@ export function AuthPage() {
           >
             {/* Desktop Brand Mark */}
             <div className="hidden lg:block shrink-0">
-              <AuthBrandLogo variant="light" showVersion />
+              <AuthBrandLogo variant="light" />
             </div>
 
             <div className="my-auto py-3 lg:py-4">

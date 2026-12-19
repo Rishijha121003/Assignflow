@@ -450,7 +450,7 @@ export function Navbar({ onMenuOpen }: NavbarProps) {
   return (
     <header ref={headerRef} className="relative z-30 border-b border-[#E4E8F2] pb-3 sm:pb-4">
       <div className="flex items-center justify-between gap-1.5 sm:gap-4">
-        {/* Left: Mobile menu button + Brand AssignFlow 2.0 */}
+        {/* Left: Mobile menu button + Brand AssignFlow */}
         <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0 shrink-0">
           <button
             type="button"
@@ -476,9 +476,6 @@ export function Navbar({ onMenuOpen }: NavbarProps) {
             <div className="flex items-baseline gap-1.5">
               <span className="font-display text-[17px] sm:text-[22px] leading-none font-bold tracking-[-0.3px] text-[#181A33]">
                 AssignFlow
-              </span>
-              <span className="hidden sm:inline-flex font-mono text-[11px] font-medium bg-[#EAE8FE] text-[#181A33] px-2 py-0.5 rounded-full">
-                2.0
               </span>
             </div>
           </NavLink>
