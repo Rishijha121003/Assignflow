@@ -111,11 +111,22 @@ class ClassSubjectTeacherResponse(BaseModel):
 
 
 class TeacherCreateRequest(BaseModel):
-    """Payload for a scoped Admin creating an institutional Teacher account."""
+    """
+    Payload for a scoped Admin provisioning an institutional Teacher account.
+    When password is omitted, creates an invited Teacher account and returns a
+    single-use expiring activation link so the Teacher sets their own password.
+    """
 
     email: EmailStr
     full_name: str = Field(..., min_length=2, max_length=150)
-    password: str = Field(..., min_length=8, max_length=128)
+    password: Optional[str] = Field(None, min_length=8, max_length=128)
+
+
+class TeacherInviteRequest(BaseModel):
+    """Payload for inviting an institutional Teacher via single-use activation token."""
+
+    email: EmailStr
+    full_name: str = Field(..., min_length=2, max_length=150)
 
 
 class TeacherStatusUpdateRequest(BaseModel):
@@ -132,7 +143,38 @@ class InstitutionalTeacherResponse(BaseModel):
     full_name: str
     role: str
     is_active: bool
+    account_status: str = "active"
     assigned_subject_count: int = 0
+    created_at: datetime
+    # Populated only once immediately when creating or re-issuing an invitation.
+    invitation_token: Optional[str] = None
+    invitation_url: Optional[str] = None
+    invitation_expires_at: Optional[datetime] = None
+    invitation_email_sent: Optional[bool] = None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class VerifiedStudentCreateRequest(BaseModel):
+    """Payload for an Admin registering a student on the verified institutional roster."""
+
+    email: EmailStr
+    roll_number: Optional[str] = Field(None, max_length=64)
+    full_name: Optional[str] = Field(None, max_length=150)
+    class_id: Optional[int] = None
+
+
+class VerifiedStudentResponse(BaseModel):
+    """Admin view of a verified institutional student roster record."""
+
+    id: int
+    email: str
+    roll_number: Optional[str] = None
+    full_name: Optional[str] = None
+    academic_unit_id: int
+    class_id: Optional[int] = None
+    status: str
+    registered_user_id: Optional[int] = None
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
@@ -164,3 +206,27 @@ class AdminEnrollStudentRequest(BaseModel):
         if self.student_id is None and self.email is None:
             raise ValueError("Provide either student_id or email.")
         return self
+
+
+class SecurityAuditLogResponse(BaseModel):
+    """Sanitized read-only view of a security audit event."""
+
+    id: int
+    event_type: str
+    outcome: str
+    actor_user_id: Optional[int] = None
+    target_user_id: Optional[int] = None
+    institution_id: Optional[int] = None
+    academic_unit_id: Optional[int] = None
+    ip_address: Optional[str] = None
+    detail: Optional[str] = None
+    created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class SecurityAuditLogPageResponse(BaseModel):
+    items: List[SecurityAuditLogResponse]
+    total: int
+    limit: int
+    offset: int

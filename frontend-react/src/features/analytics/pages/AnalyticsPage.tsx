@@ -23,6 +23,7 @@ import {
   TableHeaderCell,
   TableRow,
 } from "@/components/ui/Table";
+import { AccessRestrictedView } from "@/features/auth/ProtectedRoute";
 import { useAuth } from "@/features/auth/useAuth";
 import { useClassesList, useClassSubjects } from "@/features/classes/hooks/useClasses";
 import { StatusDistributionBar } from "@/features/dashboard/components/DashboardPrimitives";
@@ -36,9 +37,10 @@ import {
 export function AnalyticsPage() {
   const { user } = useAuth();
   const navigate = useNavigate();
+  const isAcademicRole = user?.role === "teacher" || user?.role === "student";
   const isTeacher = user?.role === "teacher";
 
-  const classesQuery = useClassesList(Boolean(user));
+  const classesQuery = useClassesList(Boolean(user && isAcademicRole));
   const classes = useMemo(() => classesQuery.data ?? [], [classesQuery.data]);
 
   const [selectedClassId, setSelectedClassId] = useState<number | null>(null);
@@ -79,8 +81,12 @@ export function AnalyticsPage() {
   const studentFeedbackQuery = useStudentFeedback(
     selectedClassId,
     selectedSubject || undefined,
-    !isTeacher && selectedClassId !== null
+    user?.role === "student" && selectedClassId !== null
   );
+
+  if (!isAcademicRole) {
+    return <AccessRestrictedView role={user?.role} />;
+  }
 
   const overview = overviewQuery.data;
   const dist = overview?.distribution;

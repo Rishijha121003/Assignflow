@@ -63,12 +63,17 @@ def list_user_submissions(
             .order_by(Submission.submitted_at.desc())
             .all()
         )
-    else:
+    elif current_user.role == "student":
         submissions = (
             db.query(Submission)
             .filter(Submission.student_id == current_user.id)
             .order_by(Submission.submitted_at.desc())
             .all()
+        )
+    else:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied.",
         )
 
     results = []

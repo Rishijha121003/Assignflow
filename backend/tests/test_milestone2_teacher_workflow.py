@@ -125,7 +125,7 @@ class TestAdminTeacherStatusScopeAndMultiUnit:
         adm_b1_id, adm_b1_headers, _ = _create_user(db_engine, role="admin", prefix="st_b1")
 
         t_only_a_id, t_only_a_headers, _ = _create_user(db_engine, role="teacher", prefix="st_ta")
-        t_shared_id, t_shared_headers, _ = _create_user(db_engine, role="teacher", prefix="st_tshared")
+        t_shared_id, t_shared_headers, t_shared_email = _create_user(db_engine, role="teacher", prefix="st_tshared")
 
         with Session(db_engine) as session:
             session.add_all(
@@ -269,7 +269,15 @@ class TestAdminTeacherStatusScopeAndMultiUnit:
             ).status_code
             == 200
         )
-        assert client.get("/api/institution/teaching-assignments", headers=t_shared_headers).status_code == 200
+        # Pre-suspension JWT remains permanently revoked (token_version bumped on suspension)
+        assert client.get("/api/institution/teaching-assignments", headers=t_shared_headers).status_code == 401
+        t_shared_relogin = client.post(
+            "/api/auth/login",
+            json={"email": t_shared_email, "password": "StrongPass123!"},
+        )
+        assert t_shared_relogin.status_code == 200
+        t_shared_new_headers = {"Authorization": f"Bearer {t_shared_relogin.json()['access_token']}"}
+        assert client.get("/api/institution/teaching-assignments", headers=t_shared_new_headers).status_code == 200
 
 
 class TestControlledAdditionalAdminProvisioning:
@@ -871,8 +879,14 @@ class TestTeacherAcademicWorkflowEndToEnd:
         assert client.delete(f"/api/classes/{cls_id}", headers=t2_headers).status_code == 403
         assert client.post(f"/api/classes/{cls_id}/subjects", json={"name": "Rogue Sub"}, headers=t2_headers).status_code == 403
         assert client.put(f"/api/classes/{cls_id}/policy", json={"require_physical_sign": False}, headers=t2_headers).status_code == 403
-        assert client.get(f"/api/classes/{cls_id}/gradebook/export", headers=t2_headers).status_code == 403
-        assert client.get(f"/api/classes/{cls_id}/quick-sign-grid", headers=t2_headers).status_code == 403
+        # Assigned CST teacher (t2 -> Networks) gets subject-scoped gradebook & quick-sign, while unassigned (t1) gets 403
+        t2_csv = client.get(f"/api/classes/{cls_id}/gradebook/export", headers=t2_headers)
+        assert t2_csv.status_code == 200
+        assert "TCP Congestion Control" in t2_csv.text
+        assert "Graph Algorithms Lab" not in t2_csv.text
+        assert client.get(f"/api/classes/{cls_id}/quick-sign-grid", headers=t2_headers).status_code == 200
+        assert client.get(f"/api/classes/{cls_id}/gradebook/export", headers=t1_headers).status_code == 403
+        assert client.get(f"/api/classes/{cls_id}/quick-sign-grid", headers=t1_headers).status_code == 403
 
         # 9. Admin unassigns T3 -> Algorithms: NEITHER T1 (created_by_id) NOR T3 retains access (fail-closed)
         assert (

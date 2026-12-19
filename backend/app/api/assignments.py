@@ -34,6 +34,7 @@ from app.core.auth import (
     get_current_user,
     get_teacher_accessible_assignment_ids,
     is_institutional_class,
+    is_institutional_teacher,
     require_teacher,
     require_student,
     resolve_authoritative_assignment_teacher_id,
@@ -67,6 +68,39 @@ from app.schemas.submission import (
     ReleaseGradesRequest,
     ReleaseGradesResponse,
 )
+
+_POLICY_OVERRIDE_FIELDS = (
+    "override_require_physical_sign",
+    "override_block_grading_until_verified",
+    "override_allow_late",
+    "override_grace_period_minutes",
+    "override_late_penalty_percent",
+    "override_resubmission_policy",
+)
+_V1_POLICY_FIELDS = (
+    "allow_late",
+    "grace_period_minutes",
+    "late_penalty_percent",
+    "resubmission_policy",
+)
+
+
+def _institutional_class_policy_defaults(db: Session, class_id: int) -> dict:
+    eff = resolve_effective_policy(db, class_id=class_id)
+    return {
+        "allow_late": bool(eff.allow_late),
+        "grace_period_minutes": int(eff.grace_period_minutes),
+        "late_penalty_percent": float(eff.late_penalty_percent),
+        "resubmission_policy": eff.resubmission_policy,
+    }
+
+
+def _reject_institutional_policy_overrides(overrides: dict) -> None:
+    if any(overrides.get(field) is not None for field in _POLICY_OVERRIDE_FIELDS):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied: Institutional class policies are managed by Admin and cannot be overridden per assignment.",
+        )
 
 router = APIRouter(prefix="/assignments", tags=["assignments"])
 
@@ -478,9 +512,13 @@ async def create_assignment(
                     detail=f"Class with ID {target_class_id} not found.",
                 )
 
-        # Validate class-subject relationship & teacher assignment before touching semester/storage
         if target_class is not None:
             _ensure_legacy_class_access_before_subject_lookup(db, target_class, teacher.id)
+        elif is_institutional_teacher(db, teacher.id):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Standalone assignments are not allowed for institutional teachers. Select an assigned class and subject.",
+            )
 
         subject_id_val = None
         if has_subject_id:
@@ -571,14 +609,7 @@ async def create_assignment(
                 detail="At least one of Instructions or Question PDF is required when publishing.",
             )
 
-        saved_file_path = None
-        display_name = None
-        file_size = None
-        saved_storage_backend = None
-        if has_upload:
-            saved_file_path, display_name, file_size, saved_storage_backend = validate_and_save_pdf(upload_file)
-
-        # Policy parsing
+        # Parse policy & override fields before storing any uploaded PDF
         late_policy_raw = form.get("late_policy") or form.get("allow_late")
         allow_late_val = True
         if late_policy_raw is not None:
@@ -602,7 +633,6 @@ async def create_assignment(
                 )
 
         allow_late_raw = form.get("allow_late")
-        allow_late_val = True
         if allow_late_raw is not None:
             allow_late_val = str(allow_late_raw).lower() in ("true", "1", "yes")
 
@@ -654,6 +684,34 @@ async def create_assignment(
         override_resub_val = None
         if override_resub is not None and str(override_resub).strip() and str(override_resub).strip().lower() not in ("null", "none"):
             override_resub_val = str(override_resub).strip()
+
+        if is_institutional_class(target_class):
+            _reject_institutional_policy_overrides({
+                "override_require_physical_sign": override_phys_val,
+                "override_block_grading_until_verified": override_block_verif_val,
+                "override_allow_late": override_late_val,
+                "override_grace_period_minutes": override_grace_val,
+                "override_late_penalty_percent": override_late_pen_val,
+                "override_resubmission_policy": override_resub_val,
+            })
+            inst_defaults = _institutional_class_policy_defaults(db, target_class.id)
+            allow_late_val = inst_defaults["allow_late"]
+            grace_period_val = inst_defaults["grace_period_minutes"]
+            late_penalty_val = inst_defaults["late_penalty_percent"]
+            resub_policy_val = inst_defaults["resubmission_policy"]
+            override_phys_val = None
+            override_block_verif_val = None
+            override_late_val = None
+            override_grace_val = None
+            override_late_pen_val = None
+            override_resub_val = None
+
+        saved_file_path = None
+        display_name = None
+        file_size = None
+        saved_storage_backend = None
+        if has_upload:
+            saved_file_path, display_name, file_size, saved_storage_backend = validate_and_save_pdf(upload_file)
 
         db_assignment = Assignment(
             title=str(title).strip(),
@@ -729,9 +787,13 @@ async def create_assignment(
                     detail=f"Class with ID {target_class_id} not found.",
                 )
 
-        # Validate class-subject relationship and teacher assignment
         if target_class is not None:
             _ensure_legacy_class_access_before_subject_lookup(db, target_class, teacher.id)
+        elif is_institutional_teacher(db, teacher.id):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Standalone assignments are not allowed for institutional teachers. Select an assigned class and subject.",
+            )
 
         resolved_subject, resolved_subject_id = validate_class_subject_relationship(
             db, target_class_id, assignment_in.subject, assignment_in.subject_id
@@ -819,6 +881,28 @@ async def create_assignment(
                     detail=f"An assessment already exists for Unit {assignment_in.unit} in '{resolved_subject}' for this class. Each unit contains only one assessment.",
                 )
 
+        if is_institutional_class(target_class):
+            _reject_institutional_policy_overrides(assignment_in.model_dump())
+            inst_defaults = _institutional_class_policy_defaults(db, target_class.id)
+            grace_period_val = inst_defaults["grace_period_minutes"]
+            allow_late_val = inst_defaults["allow_late"]
+            late_penalty_val = inst_defaults["late_penalty_percent"]
+            resub_policy_val = inst_defaults["resubmission_policy"]
+            override_fields = {f: None for f in _POLICY_OVERRIDE_FIELDS}
+        else:
+            grace_period_val = assignment_in.grace_period_minutes
+            allow_late_val = assignment_in.allow_late
+            late_penalty_val = assignment_in.late_penalty_percent
+            resub_policy_val = assignment_in.resubmission_policy or "until_due"
+            override_fields = {
+                "override_require_physical_sign": assignment_in.override_require_physical_sign,
+                "override_block_grading_until_verified": assignment_in.override_block_grading_until_verified,
+                "override_allow_late": assignment_in.override_allow_late,
+                "override_grace_period_minutes": assignment_in.override_grace_period_minutes,
+                "override_late_penalty_percent": assignment_in.override_late_penalty_percent,
+                "override_resubmission_policy": assignment_in.override_resubmission_policy,
+            }
+
         db_assignment = Assignment(
             title=assignment_in.title.strip(),
             subject=resolved_subject,
@@ -831,10 +915,11 @@ async def create_assignment(
             class_id=target_class_id,
             semester_id=target_semester_id,
             assignment_type=assignment_in.assignment_type or "Assignment",
-            grace_period_minutes=assignment_in.grace_period_minutes,
-            allow_late=assignment_in.allow_late,
-            late_penalty_percent=assignment_in.late_penalty_percent,
-            resubmission_policy=assignment_in.resubmission_policy or "until_due",
+            grace_period_minutes=grace_period_val,
+            allow_late=allow_late_val,
+            late_penalty_percent=late_penalty_val,
+            resubmission_policy=resub_policy_val,
+            **override_fields,
             created_by_id=teacher.id,
         )
         db.add(db_assignment)
@@ -1182,6 +1267,11 @@ async def update_assignment(
                         status_code=status.HTTP_403_FORBIDDEN,
                         detail="Institutional assignments cannot be detached from their class.",
                     )
+                if original_class_id is not None and is_institutional_teacher(db, teacher.id):
+                    raise HTTPException(
+                        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                        detail="Institutional teachers cannot detach an assignment into a standalone assignment.",
+                    )
                 assignment.class_id = None
             else:
                 target_cls_obj = db.query(Class).filter(Class.id == target_cid).first()
@@ -1209,94 +1299,109 @@ async def update_assignment(
         if assignment_type_val is not None and str(assignment_type_val).strip():
             assignment.assignment_type = str(assignment_type_val).strip()
 
-        late_policy_raw = form.get("late_policy") or form.get("allow_late")
-        if late_policy_raw is not None:
-            assignment.allow_late = False if str(late_policy_raw).lower() in ("reject", "false", "0", "no") else True
-
-        resub_policy_raw = form.get("resubmission_policy")
-        if resub_policy_raw is not None:
-            assignment.resubmission_policy = "approval_only" if str(resub_policy_raw).lower() in ("approval_only", "approval") else "until_due"
-
-        grace_period_raw = form.get("grace_period_minutes")
-        if grace_period_raw is not None and str(grace_period_raw).strip():
-            try:
-                gp = int(grace_period_raw)
-                if gp < 0:
-                    raise ValueError
-                assignment.grace_period_minutes = gp
-            except ValueError:
-                raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                    detail="grace_period_minutes must be a non-negative integer.",
-                )
-
-        late_penalty_raw = form.get("late_penalty_percent")
-        if late_penalty_raw is not None and str(late_penalty_raw).strip():
-            try:
-                lp = float(late_penalty_raw)
-                if lp < 0.0 or lp > 100.0:
-                    raise ValueError
-                assignment.late_penalty_percent = lp
-            except ValueError:
-                raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                    detail="late_penalty_percent must be a number between 0 and 100.",
-                )
-
-        # V2 Policy Overrides
-        override_phys = form.get("override_require_physical_sign")
-        if override_phys is not None:
-            if str(override_phys).strip().lower() in ("null", "none", ""):
-                assignment.override_require_physical_sign = None
-            else:
-                assignment.override_require_physical_sign = str(override_phys).lower() in ("true", "1", "yes")
-
-        override_block_verif = form.get("override_block_grading_until_verified")
-        if override_block_verif is not None:
-            if str(override_block_verif).strip().lower() in ("null", "none", ""):
-                assignment.override_block_grading_until_verified = None
-            else:
-                assignment.override_block_grading_until_verified = str(override_block_verif).lower() in ("true", "1", "yes")
-
-        override_late = form.get("override_allow_late")
-        if override_late is not None:
-            if str(override_late).strip().lower() in ("null", "none", ""):
-                assignment.override_allow_late = None
-            else:
-                assignment.override_allow_late = str(override_late).lower() in ("true", "1", "yes")
-
-        override_grace = form.get("override_grace_period_minutes")
-        if override_grace is not None:
-            if str(override_grace).strip().lower() in ("null", "none", ""):
-                assignment.override_grace_period_minutes = None
-            else:
-                try:
-                    assignment.override_grace_period_minutes = int(override_grace)
-                except ValueError:
-                    pass
-
-        override_late_pen = form.get("override_late_penalty_percent")
-        if override_late_pen is not None:
-            if str(override_late_pen).strip().lower() in ("null", "none", ""):
-                assignment.override_late_penalty_percent = None
-            else:
-                try:
-                    assignment.override_late_penalty_percent = float(override_late_pen)
-                except ValueError:
-                    pass
-
-        override_resub = form.get("override_resubmission_policy")
-        if override_resub is not None:
-            if str(override_resub).strip().lower() in ("null", "none", ""):
-                assignment.override_resubmission_policy = None
-            else:
-                assignment.override_resubmission_policy = str(override_resub).strip()
-
         final_target_class = (
             db.query(Class).filter(Class.id == assignment.class_id).first()
             if assignment.class_id is not None
             else None
         )
+
+        if is_institutional_class(final_target_class):
+            supplied_overrides = {}
+            for field in _POLICY_OVERRIDE_FIELDS:
+                raw_val = form.get(field)
+                if raw_val is not None and str(raw_val).strip() and str(raw_val).strip().lower() not in ("null", "none"):
+                    supplied_overrides[field] = str(raw_val).strip()
+            _reject_institutional_policy_overrides(supplied_overrides)
+            inst_defaults = _institutional_class_policy_defaults(db, final_target_class.id)
+            assignment.allow_late = inst_defaults["allow_late"]
+            assignment.grace_period_minutes = inst_defaults["grace_period_minutes"]
+            assignment.late_penalty_percent = inst_defaults["late_penalty_percent"]
+            assignment.resubmission_policy = inst_defaults["resubmission_policy"]
+            for field in _POLICY_OVERRIDE_FIELDS:
+                setattr(assignment, field, None)
+        else:
+            late_policy_raw = form.get("late_policy") or form.get("allow_late")
+            if late_policy_raw is not None:
+                assignment.allow_late = False if str(late_policy_raw).lower() in ("reject", "false", "0", "no") else True
+
+            resub_policy_raw = form.get("resubmission_policy")
+            if resub_policy_raw is not None:
+                assignment.resubmission_policy = "approval_only" if str(resub_policy_raw).lower() in ("approval_only", "approval") else "until_due"
+
+            grace_period_raw = form.get("grace_period_minutes")
+            if grace_period_raw is not None and str(grace_period_raw).strip():
+                try:
+                    gp = int(grace_period_raw)
+                    if gp < 0:
+                        raise ValueError
+                    assignment.grace_period_minutes = gp
+                except ValueError:
+                    raise HTTPException(
+                        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                        detail="grace_period_minutes must be a non-negative integer.",
+                    )
+
+            late_penalty_raw = form.get("late_penalty_percent")
+            if late_penalty_raw is not None and str(late_penalty_raw).strip():
+                try:
+                    lp = float(late_penalty_raw)
+                    if lp < 0.0 or lp > 100.0:
+                        raise ValueError
+                    assignment.late_penalty_percent = lp
+                except ValueError:
+                    raise HTTPException(
+                        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                        detail="late_penalty_percent must be a number between 0 and 100.",
+                    )
+
+            # V2 Policy Overrides
+            override_phys = form.get("override_require_physical_sign")
+            if override_phys is not None:
+                if str(override_phys).strip().lower() in ("null", "none", ""):
+                    assignment.override_require_physical_sign = None
+                else:
+                    assignment.override_require_physical_sign = str(override_phys).lower() in ("true", "1", "yes")
+
+            override_block_verif = form.get("override_block_grading_until_verified")
+            if override_block_verif is not None:
+                if str(override_block_verif).strip().lower() in ("null", "none", ""):
+                    assignment.override_block_grading_until_verified = None
+                else:
+                    assignment.override_block_grading_until_verified = str(override_block_verif).lower() in ("true", "1", "yes")
+
+            override_late = form.get("override_allow_late")
+            if override_late is not None:
+                if str(override_late).strip().lower() in ("null", "none", ""):
+                    assignment.override_allow_late = None
+                else:
+                    assignment.override_allow_late = str(override_late).lower() in ("true", "1", "yes")
+
+            override_grace = form.get("override_grace_period_minutes")
+            if override_grace is not None:
+                if str(override_grace).strip().lower() in ("null", "none", ""):
+                    assignment.override_grace_period_minutes = None
+                else:
+                    try:
+                        assignment.override_grace_period_minutes = int(override_grace)
+                    except ValueError:
+                        pass
+
+            override_late_pen = form.get("override_late_penalty_percent")
+            if override_late_pen is not None:
+                if str(override_late_pen).strip().lower() in ("null", "none", ""):
+                    assignment.override_late_penalty_percent = None
+                else:
+                    try:
+                        assignment.override_late_penalty_percent = float(override_late_pen)
+                    except ValueError:
+                        pass
+
+            override_resub = form.get("override_resubmission_policy")
+            if override_resub is not None:
+                if str(override_resub).strip().lower() in ("null", "none", ""):
+                    assignment.override_resubmission_policy = None
+                else:
+                    assignment.override_resubmission_policy = str(override_resub).strip()
 
         semester_id_raw = form.get("semester_id")
         if semester_id_raw is not None:
@@ -1505,6 +1610,11 @@ async def update_assignment(
                         status_code=status.HTTP_403_FORBIDDEN,
                         detail="Institutional assignments cannot be detached from their class.",
                     )
+                if original_class_id is not None and is_institutional_teacher(db, teacher.id):
+                    raise HTTPException(
+                        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                        detail="Institutional teachers cannot detach an assignment into a standalone assignment.",
+                    )
             else:
                 target_cls_obj = db.query(Class).filter(Class.id == target_class_id).first()
                 if not target_cls_obj:
@@ -1517,6 +1627,14 @@ async def update_assignment(
         final_class_id = update_data.get("class_id", assignment.class_id)
         final_sem_id = update_data.get("semester_id", assignment.semester_id)
         cls = db.query(Class).filter(Class.id == final_class_id).first() if final_class_id else None
+
+        if is_institutional_class(cls):
+            _reject_institutional_policy_overrides(update_data)
+            for field in (*_V1_POLICY_FIELDS, *_POLICY_OVERRIDE_FIELDS):
+                update_data.pop(field, None)
+            update_data.update(_institutional_class_policy_defaults(db, cls.id))
+            for field in _POLICY_OVERRIDE_FIELDS:
+                update_data[field] = None
 
         if "semester_id" in update_data:
             target_sem_id = update_data["semester_id"]

@@ -2,6 +2,7 @@ import { apiFetch } from "@/lib/api/client";
 import { API_ENDPOINTS } from "@/lib/api/endpoints";
 import type {
   SemesterCreatePayload,
+  SemesterDashboardResponse,
   SemesterResponse,
   SemesterUpdatePayload,
 } from "../types/semester";
@@ -12,6 +13,10 @@ export function listSemestersFull(statusFilter?: string): Promise<SemesterRespon
       ? `${API_ENDPOINTS.semesters.list}?status_filter=${encodeURIComponent(statusFilter)}`
       : API_ENDPOINTS.semesters.list;
   return apiFetch<SemesterResponse[]>(url);
+}
+
+export function getSemesterDashboard(id: number): Promise<SemesterDashboardResponse> {
+  return apiFetch<SemesterDashboardResponse>(`${API_ENDPOINTS.semesters.list}/${id}/dashboard`);
 }
 
 export function createSemester(payload: SemesterCreatePayload): Promise<SemesterResponse> {

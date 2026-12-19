@@ -4,6 +4,7 @@ import {
   Clock,
   Download,
   ExternalLink,
+  FileText,
   History,
   Search,
 } from "lucide-react";
@@ -13,6 +14,7 @@ import { Button } from "@/components/ui/Button";
 import { Card, CardContent } from "@/components/ui/Card";
 import { FilePreviewDialog } from "@/components/ui/FilePreviewDialog";
 import { Badge, EmptyState, ErrorState, LoadingState } from "@/components/ui/StateFeedback";
+import { useAuth } from "@/features/auth/useAuth";
 import { downloadAuthenticatedFile } from "@/lib/api/client";
 import { SubmissionInspectDialog } from "../components/SubmissionInspectDialog";
 import { useGlobalSubmissions } from "../hooks/useSubmissions";
@@ -24,7 +26,8 @@ function isPreviewable(fileName: string): boolean {
 }
 
 export function StudentSubmissionsPage() {
-  const submissionsQuery = useGlobalSubmissions(true);
+  const { user } = useAuth();
+  const submissionsQuery = useGlobalSubmissions(true, user?.id);
 
   const [searchTerm, setSearchTerm] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
@@ -60,59 +63,54 @@ export function StudentSubmissionsPage() {
   }, [submissions, searchTerm, statusFilter]);
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+    <div className="flex flex-col gap-5 sm:gap-6">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
-            My Submissions
+          <h1 className="font-display text-[22px] sm:text-[26px] font-bold tracking-[-0.3px] text-[#181A33]">
+            My Submissions History
           </h1>
-          <p className="text-sm text-slate-500 mt-1">
-            Track submitted work, version history, and released grades across your classes.
+          <p className="text-sm text-[#5C6278] mt-0.5">
+            {counts.total} uploaded artifact{counts.total === 1 ? "" : "s"} ·{" "}
+            {counts.pendingReview} awaiting release · {counts.released} graded
           </p>
-          <div className="h-[3px] w-9 rounded-full bg-[#3478F6] mt-2.5" />
         </div>
         <Link to="/assignments">
-          <Button variant="secondary" size="sm">
+          <Button variant="soft" size="sm">
             Go to Assignments &rarr;
           </Button>
         </Link>
       </div>
 
-      <section className="grid grid-cols-1 sm:grid-cols-3 gap-4" aria-label="My Submissions Overview">
-        <Card className="p-4">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-slate-500">Total Submitted</span>
-            <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-          </div>
-          <div className="text-2xl font-extrabold text-slate-900 mt-2">{counts.total}</div>
-        </Card>
-        <Card className="p-4">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-slate-500">Pending Review</span>
-            <Clock className="h-4 w-4 text-amber-600" />
-          </div>
-          <div className="text-2xl font-extrabold text-slate-900 mt-2">{counts.pendingReview}</div>
-        </Card>
-        <Card className="p-4">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-slate-500">Released Grades</span>
-            <Award className="h-4 w-4 text-blue-600" />
-          </div>
-          <div className="text-2xl font-extrabold text-slate-900 mt-2">{counts.released}</div>
-        </Card>
-      </section>
+      {/* Friendly compact summary pills */}
+      <div className="flex flex-wrap gap-2.5">
+        <span className="inline-flex items-center gap-1.5 rounded-full bg-[#E0F7E6] border border-[#E4E8F2] px-3.5 py-1.5 text-xs font-semibold text-[#116530] tabular-nums">
+          <CheckCircle2 className="h-3.5 w-3.5" />
+          {counts.total} Submitted
+        </span>
+        <span className="inline-flex items-center gap-1.5 rounded-full bg-[#FCE9DC] border border-[#E4E8F2] px-3.5 py-1.5 text-xs font-semibold text-[#9A3D08] tabular-nums">
+          <Clock className="h-3.5 w-3.5" />
+          {counts.pendingReview} Pending Review
+        </span>
+        <Link
+          to="/grades"
+          className="inline-flex items-center gap-1.5 rounded-full bg-[#EAE8FE] border border-[#E4E8F2] px-3.5 py-1.5 text-xs font-semibold text-[#5B52E5] hover:bg-[#5B52E5] hover:text-white transition-colors tabular-nums"
+        >
+          <Award className="h-3.5 w-3.5" />
+          {counts.released} Released Grades
+        </Link>
+      </div>
 
-      <Card className="p-4">
+      <Card className="p-3.5 sm:p-4">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div className="relative">
-            <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <Search className="h-4 w-4 text-[#5C6278] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               placeholder="Search by assignment, class, or filename..."
               aria-label="Search my submissions"
-              className="h-10 w-full rounded-[10px] border border-slate-200 bg-white pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 outline-none focus:border-[#3478F6]"
+              className="h-10 w-full rounded-full border border-[#E4E8F2] bg-[#F4F6FB] pl-9 pr-3.5 text-sm text-[#181A33] placeholder:text-[#5C6278]/70 outline-none focus:bg-white focus:border-[#5B52E5]"
             />
           </div>
 
@@ -120,7 +118,7 @@ export function StudentSubmissionsPage() {
             aria-label="Filter by status"
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
-            className="h-10 rounded-[10px] border border-slate-200 bg-white px-3 text-sm text-slate-700 outline-none focus:border-[#3478F6]"
+            className="h-10 rounded-full border border-[#E4E8F2] bg-white px-3.5 text-sm text-[#181A33] outline-none focus:border-[#5B52E5]"
           >
             <option value="all">All Submissions</option>
             <option value="pending_review">Pending Review</option>
@@ -131,7 +129,10 @@ export function StudentSubmissionsPage() {
       </Card>
 
       {fileError ? (
-        <div className="rounded-xl border border-red-200 bg-red-50/90 px-4 py-2.5 text-xs font-medium text-red-700">
+        <div
+          role="alert"
+          className="rounded-[14px] border border-red-200 bg-red-50 px-4 py-2.5 text-xs font-medium text-red-700"
+        >
           {fileError}
         </div>
       ) : null}
@@ -178,52 +179,63 @@ export function StudentSubmissionsPage() {
           {filtered.map((item) => {
             const isReleased = item.status === "released";
             return (
-              <Card key={item.id} className="p-5 flex flex-col justify-between gap-4">
-                <div className="space-y-2.5">
+              <div
+                key={item.id}
+                className="rounded-[18px] border border-[#E4E8F2] bg-white p-5 flex flex-col justify-between gap-4 hover:-translate-y-0.5 hover:shadow-sm transition-all"
+              >
+                <div className="space-y-3">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <h2 className="text-base font-bold text-slate-900 truncate">
+                      <span className="font-mono text-[11px] font-medium text-[#5B52E5] bg-[#EAE8FE] px-2 py-0.5 rounded-full">
+                        {item.class_name}
+                      </span>
+                      <h2 className="font-display text-[17px] font-semibold text-[#181A33] mt-1.5 break-words">
                         {item.assignment_title}
                       </h2>
-                      <p className="text-xs text-slate-500 mt-0.5">
-                        {item.class_name} &middot; Attempt #{item.attempt_number}
+                      <p className="text-xs text-[#5C6278] mt-0.5">
+                        Attempt #{item.attempt_number} ·{" "}
+                        {new Date(item.submitted_at).toLocaleString()}
                       </p>
                     </div>
                     <div className="flex items-center gap-1.5 shrink-0">
                       {item.is_late ? <Badge tone="red">Late</Badge> : null}
-                      <Badge tone={isReleased ? "emerald" : "amber"}>
+                      <Badge tone={isReleased ? "mint" : "amber"}>
                         {isReleased ? "Released" : "Pending Review"}
                       </Badge>
                     </div>
                   </div>
 
-                  <p className="text-xs text-slate-600">
-                    File: <span className="font-medium text-slate-800">{item.file_name}</span> (
-                    {Math.max(1, Math.round(item.file_size / 1024))} KB) &middot;{" "}
-                    {new Date(item.submitted_at).toLocaleString()}
-                  </p>
+                  <div className="rounded-[12px] border border-[#E4E8F2] bg-[#F4F6FB] px-3 py-2 flex items-center gap-2 text-xs">
+                    <FileText className="h-4 w-4 text-[#5B52E5] shrink-0" />
+                    <span className="font-mono font-medium text-[#181A33] truncate">
+                      {item.file_name}
+                    </span>
+                    <span className="text-[#5C6278] shrink-0 ml-auto tabular-nums">
+                      {Math.max(1, Math.round(item.file_size / 1024))} KB
+                    </span>
+                  </div>
 
                   {isReleased ? (
-                    <div className="rounded-lg border border-emerald-200 bg-emerald-50/75 px-3 py-2 text-xs">
-                      <div className="flex items-center justify-between font-bold text-emerald-900">
+                    <div className="rounded-[12px] border border-[#116530]/20 bg-[#E0F7E6]/65 px-3.5 py-2.5 text-xs">
+                      <div className="flex items-center justify-between font-semibold text-[#116530]">
                         <span>Released Grade</span>
-                        <span>
+                        <span className="font-mono tabular-nums">
                           {item.grade !== null ? `${item.grade} / ${item.max_marks}` : "Released"}
                         </span>
                       </div>
                       {item.feedback ? (
-                        <p className="text-slate-700 mt-1 line-clamp-2">{item.feedback}</p>
+                        <p className="text-[#181A33] mt-1 line-clamp-2">{item.feedback}</p>
                       ) : null}
                     </div>
                   ) : (
-                    <p className="text-xs text-slate-500">
+                    <p className="text-xs text-[#5C6278]">
                       Grade and feedback remain hidden until released by your instructor.
                     </p>
                   )}
                 </div>
 
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200/70">
-                  <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-[#E4E8F2]">
+                  <div className="flex items-center gap-1.5">
                     {item.preview_url && isPreviewable(item.file_name) ? (
                       <Button variant="ghost" size="sm" onClick={() => setPreviewTarget(item)}>
                         <ExternalLink className="h-3.5 w-3.5" />
@@ -250,12 +262,12 @@ export function StudentSubmissionsPage() {
                     ) : null}
                   </div>
 
-                  <Button variant="secondary" size="sm" onClick={() => setInspectTarget(item)}>
+                  <Button variant="soft" size="sm" onClick={() => setInspectTarget(item)}>
                     <History className="h-3.5 w-3.5" />
                     Details &amp; Versions
                   </Button>
                 </div>
-              </Card>
+              </div>
             );
           })}
         </div>
@@ -271,9 +283,10 @@ export function StudentSubmissionsPage() {
         open={Boolean(previewTarget)}
         title={previewTarget?.file_name ?? "Submission"}
         previewUrl={previewTarget?.preview_url ?? null}
+        downloadUrl={previewTarget?.download_url ?? null}
+        fileName={previewTarget?.file_name}
         onClose={() => setPreviewTarget(null)}
       />
     </div>
   );
 }
-

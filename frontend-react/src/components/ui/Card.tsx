@@ -17,13 +17,12 @@ export function CardHeader({ className, ...props }: HTMLAttributes<HTMLDivElemen
 export function CardTitle({ className, ...props }: HTMLAttributes<HTMLHeadingElement>) {
   return (
     <h2
-      className={cn("text-base font-bold text-[#111B3A] tracking-tight", className)}
+      className={cn("font-display text-[17px] leading-[22px] font-semibold text-[#181A33] tracking-[-0.2px]", className)}
       {...props}
     />
   );
 }
 
 export function CardContent({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
-  return <div className={cn("text-sm text-slate-600", className)} {...props} />;
+  return <div className={cn("text-sm text-[#5C6278]", className)} {...props} />;
 }
-

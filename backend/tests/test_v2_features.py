@@ -609,7 +609,7 @@ def test_assignment_override_takes_precedence_over_class_policy(client, v2_setup
     assert resp.json()["verification_status"] == "PENDING"
 
 
-def test_policy_invalid_physical_sign_combination_and_scoping(client, v2_setup):
+def test_policy_invalid_physical_sign_combination_and_scoping(client, db_engine, v2_setup):
     """
     Verify invalid physical-sign + grading-lock combinations are rejected (422),
     disabling require_physical_sign clears block_grading_until_verified, and
@@ -620,19 +620,20 @@ def test_policy_invalid_physical_sign_combination_and_scoping(client, v2_setup):
     t_headers = v2_setup["t_headers"]
     s1_headers = v2_setup["s1_headers"]
 
-    # Create an outsider teacher and an unenrolled student
+    # Create an outsider teacher directly in DB (public registration is Student-only) and an unenrolled student
     uid = uuid.uuid4().hex[:8]
-    t2_resp = client.post(
-        "/api/auth/register",
-        json={
-            "email": f"outsider_t_{uid}@test.edu",
-            "password": "Password123!",
-            "full_name": "Outsider Teacher",
-            "role": "teacher",
-        },
-    )
-    assert t2_resp.status_code == 201
-    t2_headers = {"Authorization": f"Bearer {t2_resp.json()['access_token']}"}
+    with Session(db_engine) as session:
+        t2 = User(
+            email=f"outsider_t_{uid}@test.edu",
+            hashed_password=hash_password("Password123!"),
+            full_name="Outsider Teacher",
+            role="teacher",
+            is_active=True,
+        )
+        session.add(t2)
+        session.commit()
+        session.refresh(t2)
+        t2_headers = {"Authorization": f"Bearer {create_access_token({'sub': str(t2.id), 'email': t2.email, 'role': 'teacher'})}"}
 
     s2_resp = client.post(
         "/api/auth/register",
@@ -678,23 +679,25 @@ def test_policy_invalid_physical_sign_combination_and_scoping(client, v2_setup):
     assert client.get(f"/api/assignments/{asgn_id}/effective-policy", headers=s1_headers).status_code == 200
 
 
-def test_quick_sign_grid_and_resources_authorization(client, v2_setup):
+def test_quick_sign_grid_and_resources_authorization(client, db_engine, v2_setup):
     """Verify Quick Sign Grid and Resources Hub deny unauthorized teachers and unenrolled students."""
     class_id = v2_setup["class_id"]
     t_headers = v2_setup["t_headers"]
     s1_headers = v2_setup["s1_headers"]
 
     uid = uuid.uuid4().hex[:8]
-    t2_resp = client.post(
-        "/api/auth/register",
-        json={
-            "email": f"res_outsider_t_{uid}@test.edu",
-            "password": "Password123!",
-            "full_name": "Other Teacher",
-            "role": "teacher",
-        },
-    )
-    t2_headers = {"Authorization": f"Bearer {t2_resp.json()['access_token']}"}
+    with Session(db_engine) as session:
+        t2 = User(
+            email=f"res_outsider_t_{uid}@test.edu",
+            hashed_password=hash_password("Password123!"),
+            full_name="Other Teacher",
+            role="teacher",
+            is_active=True,
+        )
+        session.add(t2)
+        session.commit()
+        session.refresh(t2)
+        t2_headers = {"Authorization": f"Bearer {create_access_token({'sub': str(t2.id), 'email': t2.email, 'role': 'teacher'})}"}
 
     s2_resp = client.post(
         "/api/auth/register",

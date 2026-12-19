@@ -112,16 +112,23 @@ def get_quick_sign_grid_data(
     class_id: int,
     assignment_id: Optional[int] = None,
     status_filter: Optional[str] = None,
+    allowed_assignment_ids: Optional[List[int]] = None,
 ) -> List[dict]:
     """
     Retrieves a high-throughput roster list of students and their submissions
     for the Quick Sign Grid interface.
     """
+    if allowed_assignment_ids is not None and not allowed_assignment_ids:
+        return []
+
     query = (
         db.query(Submission)
         .join(Submission.assignment)
         .filter(Submission.assignment.has(class_id=class_id))
     )
+
+    if allowed_assignment_ids is not None:
+        query = query.filter(Submission.assignment_id.in_(allowed_assignment_ids))
 
     if assignment_id:
         query = query.filter(Submission.assignment_id == assignment_id)

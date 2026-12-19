@@ -1,13 +1,43 @@
 @import "tailwindcss";
 
 @theme {
-  --font-sans: "Plus Jakarta Sans", "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-auth-sans: "DM Sans", -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-auth-display: "Outfit", "DM Sans", sans-serif;
-  --color-navy-950: #111b3a;
-  --color-brand-blue: #3478f6;
-  --color-surface-light: #f5f8ff;
-  --color-border-subtle: #e5ecfa;
+  /* AssignFlow 2.0 Stitch Design Tokens */
+  --color-primary: #5b52e5;
+  --color-primary-hover: #4b42d6;
+  --color-on-primary: #ffffff;
+  --color-surface: #f4f6fb;
+  --color-surface-card: #ffffff;
+  --color-surface-container: #eef1f8;
+  --color-on-surface: #181a33;
+  --color-on-surface-variant: #5c6278;
+  --color-outline-variant: #e4e8f2;
+  --color-pastel-lavender: #eae8fe;
+  --color-pastel-blue: #e1f2fe;
+  --color-pastel-peach: #fce9dc;
+  --color-pastel-mint: #e0f7e6;
+  --color-spotlight: #181a33;
+  --color-on-spotlight: #ffffff;
+  --color-delta-positive: #116530;
+  --color-chart-orange: #e9782d;
+  --color-chart-blue: #4a80e8;
+  --color-status-warning: #b45309;
+  --color-status-warning-bg: #fef3c7;
+  --color-status-success: #15803d;
+  --color-status-success-bg: #dcfce7;
+
+  /* Legacy alias tokens preserved for compatibility */
+  --color-navy-950: #181a33;
+  --color-brand-blue: #5b52e5;
+  --color-surface-light: #f4f6fb;
+  --color-border-subtle: #e4e8f2;
+
+  /* Typography */
+  --font-display: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-headline: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-sans: "Instrument Sans", "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "Red Hat Mono", ui-monospace, SFMono-Regular, monospace;
+  --font-auth-sans: "DM Sans", "Instrument Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-auth-display: "Outfit", "Plus Jakarta Sans", sans-serif;
 }
 
 @layer base {
@@ -18,16 +48,27 @@
 
   body {
     font-family: var(--font-sans);
-    color: #111b3a;
-    background-color: #f5f8ff;
-    background-image:
-      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1440 900' preserveAspectRatio='xMidYMid slice'%3E%3Cdefs%3E%3ClinearGradient id='bg1' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%23DCE7FF' stop-opacity='0.65'/%3E%3Cstop offset='100%25' stop-color='%23EEF3FF' stop-opacity='0.2'/%3E%3C/linearGradient%3E%3ClinearGradient id='bg2' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%23D6E4FF' stop-opacity='0.5'/%3E%3Cstop offset='100%25' stop-color='%23EDE9FE' stop-opacity='0.22'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M860,0 C790,145 875,310 1120,380 C1270,425 1370,455 1440,485 L1440,0 Z' fill='url(%23bg2)'/%3E%3Cpath d='M1040,0 C940,120 990,275 1215,340 C1330,375 1395,390 1440,405 L1440,0 Z' fill='url(%23bg1)'/%3E%3Cpath d='M0,690 C210,635 420,760 660,720 C910,680 1180,585 1440,645 L1440,900 L0,900 Z' fill='url(%23bg1)' fill-opacity='0.45'/%3E%3C/svg%3E"),
-      linear-gradient(135deg, #f5f8ff 0%, #f8faff 55%, #f2f6ff 100%);
+    color: var(--color-on-surface);
+    background-color: var(--color-surface);
+    background-image: linear-gradient(
+      135deg,
+      #eae8fe 0%,
+      #f4f6fb 48%,
+      #e1f2fe 100%
+    );
     background-attachment: scroll;
     background-repeat: no-repeat;
     background-size: cover;
     min-height: 100vh;
     margin: 0;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: var(--font-display);
   }
 
   @media (min-width: 768px) {
@@ -37,12 +78,16 @@
   }
 }
 
+.af-shell {
+  background: rgba(244, 246, 251, 0.94);
+  backdrop-filter: blur(12px);
+}
+
 .af-glass-card {
-  background: rgba(255, 255, 255, 0.94);
-  backdrop-filter: blur(14px);
-  border: 1px solid #e5ecfa;
-  border-radius: 20px;
-  box-shadow: 0 6px 24px -4px rgba(17, 27, 58, 0.05), 0 1px 3px rgba(17, 27, 58, 0.03);
+  background: #ffffff;
+  border: 1px solid #e4e8f2;
+  border-radius: 18px;
+  box-shadow: 0 2px 10px -2px rgba(24, 26, 51, 0.04);
 }
 
 .af-auth-font {
@@ -51,6 +96,10 @@
 
 .af-auth-display {
   font-family: var(--font-auth-display);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
 }
 
 @media (prefers-reduced-motion: reduce) {

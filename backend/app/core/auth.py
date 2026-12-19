@@ -1,4 +1,5 @@
 from typing import List, Optional, TYPE_CHECKING
+from urllib.parse import urlsplit
 from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
@@ -8,13 +9,91 @@ from app.db.session import get_db
 from app.models.user import User
 from app.models.classroom import Class, ClassEnrollment
 from app.models.semester import Semester
-from app.models.institution import AcademicUnit, AdminUnitScope, ClassSubjectTeacher
+from app.models.institution import AcademicUnit, AdminUnitScope, ClassSubjectTeacher, Institution
+from app.services.auth_security_service import is_jti_revoked, record_security_event
 
 if TYPE_CHECKING:
     from app.models.assignment import Assignment
 
 
 VALID_USER_ROLES = frozenset({"admin", "teacher", "student"})
+_UNSAFE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+
+
+def _is_user_active_and_enabled(user: Optional[User]) -> bool:
+    if user is None or not user.is_active:
+        return False
+    status_val = getattr(user, "account_status", "active")
+    return status_val == "active"
+
+
+def _trusted_origins_for_request(request: Request) -> set[str]:
+    trusted: set[str] = set()
+    req_origin = f"{request.url.scheme}://{request.url.netloc}".lower().rstrip("/")
+    if req_origin:
+        trusted.add(req_origin)
+    fe_origin = settings.frontend_base_url_effective.lower().rstrip("/")
+    if fe_origin:
+        parsed_fe = urlsplit(fe_origin)
+        if parsed_fe.scheme and parsed_fe.netloc:
+            trusted.add(f"{parsed_fe.scheme}://{parsed_fe.netloc}")
+    raw_origins = [o.strip() for o in settings.ALLOWED_ORIGINS.split(",") if o.strip()]
+    if "*" in raw_origins or not raw_origins:
+        trusted.update(
+            {
+                "http://localhost:8000",
+                "http://127.0.0.1:8000",
+                "http://localhost:3000",
+                "http://127.0.0.1:3000",
+                "http://localhost:5173",
+                "http://127.0.0.1:5173",
+            }
+        )
+    else:
+        for origin in raw_origins:
+            parsed = urlsplit(origin)
+            if parsed.scheme and parsed.netloc:
+                trusted.add(f"{parsed.scheme.lower()}://{parsed.netloc.lower()}")
+    return trusted
+
+
+def verify_cookie_csrf(request: Request) -> None:
+    """
+    Validates Origin/Referer against trusted origins for cookie-authenticated unsafe requests.
+    Bearer-header API requests are exempt because browsers never attach Authorization headers cross-site.
+    """
+    if request.method.upper() not in _UNSAFE_METHODS:
+        return
+    auth_header = request.headers.get("Authorization") or ""
+    if auth_header.startswith("Bearer "):
+        return
+    if not request.cookies.get(settings.COOKIE_NAME):
+        return
+
+    origin = request.headers.get("Origin")
+    referer = request.headers.get("Referer")
+    candidate = None
+    if origin:
+        parsed = urlsplit(origin.strip())
+        if parsed.scheme and parsed.netloc:
+            candidate = f"{parsed.scheme.lower()}://{parsed.netloc.lower()}"
+        else:
+            candidate = "__invalid__"
+    elif referer:
+        parsed = urlsplit(referer.strip())
+        if parsed.scheme and parsed.netloc:
+            candidate = f"{parsed.scheme.lower()}://{parsed.netloc.lower()}"
+        else:
+            candidate = "__invalid__"
+
+    if candidate is None:
+        return
+
+    if candidate not in _trusted_origins_for_request(request):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Cross-origin request rejected for cookie-authenticated action.",
+        )
 
 
 def extract_token_from_request(request: Request) -> Optional[str]:
@@ -45,8 +124,11 @@ async def get_current_user(
 ) -> User:
     """
     Dependency that authenticates the user via JWT cookie or Authorization header.
-    Returns the active User instance or raises HTTP 401 Unauthorized.
+    Enforces token signature, expiration, jti revocation, token_version match,
+    active account_status, and cookie CSRF Origin/Referer validation.
+    Returns the active User instance or raises HTTP 401/403.
     """
+    verify_cookie_csrf(request)
     token = extract_token_from_request(request)
     if not token:
         raise HTTPException(
@@ -60,6 +142,13 @@ async def get_current_user(
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or expired authentication token. Please log in again.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    if is_jti_revoked(db, payload.get("jti")):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Session has been revoked. Please log in again.",
             headers={"WWW-Authenticate": "Bearer"},
         )
 
@@ -81,10 +170,27 @@ async def get_current_user(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    if not user.is_active:
+    if not _is_user_active_and_enabled(user):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="User account is inactive.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    token_ver = payload.get("ver", 0)
+    try:
+        token_ver_int = int(token_ver)
+    except (ValueError, TypeError):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid authentication token version.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    if token_ver_int != int(getattr(user, "token_version", 0) or 0):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Session expired due to security update. Please log in again.",
             headers={"WWW-Authenticate": "Bearer"},
         )
 
@@ -96,8 +202,20 @@ def require_role(allowed_roles: List[str]):
     Dependency factory that enforces role-based access control (RBAC).
     Raises HTTP 403 Forbidden if current_user.role is not in allowed_roles.
     """
-    def role_dependency(current_user: User = Depends(get_current_user)) -> User:
+    def role_dependency(
+        request: Request,
+        current_user: User = Depends(get_current_user),
+        db: Session = Depends(get_db),
+    ) -> User:
         if current_user.role not in allowed_roles:
+            record_security_event(
+                db,
+                event_type="authorization_denied",
+                outcome="denied",
+                request=request,
+                actor_user_id=current_user.id,
+                detail=f"Role '{current_user.role}' denied on {request.url.path}",
+            )
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail=f"Access denied: {current_user.role.capitalize()} role is not authorized for this operation.",
@@ -121,7 +239,7 @@ def get_admin_unit_ids(db: Session, user: Optional[User]) -> List[int]:
     - directly assigned AdminUnitScope units, plus
     - any child AcademicUnit whose parent_unit_id is one of the Admin's directly assigned 'school' units.
     """
-    if user is None or not user.is_active or user.role != "admin":
+    if not _is_user_active_and_enabled(user) or user.role != "admin":
         return []
     direct_rows = (
         db.query(AcademicUnit.id, AcademicUnit.unit_type)
@@ -150,7 +268,7 @@ def require_admin_unit_scope(
     Fail-closed verification that the caller is an active Admin scoped to academic_unit_id
     (either directly or via a parent School in their AdminUnitScope).
     """
-    if admin is None or not admin.is_active or admin.role != "admin" or academic_unit_id is None:
+    if not _is_user_active_and_enabled(admin) or admin.role != "admin" or academic_unit_id is None:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Access denied: You do not have administrative scope for this academic unit.",
@@ -158,6 +276,13 @@ def require_admin_unit_scope(
 
     allowed_ids = get_admin_unit_ids(db, admin)
     if academic_unit_id not in allowed_ids:
+        record_security_event(
+            db,
+            event_type="authorization_denied",
+            outcome="denied",
+            actor_user_id=admin.id,
+            detail=f"Admin denied out-of-scope academic unit access (unit_id={academic_unit_id})",
+        )
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Access denied: You do not have administrative scope for this academic unit.",
@@ -236,8 +361,7 @@ def require_class_subject_teacher(
     Fail-closed verification that an active teacher is assigned to the (class_id, subject_id) pair.
     """
     if (
-        teacher is None
-        or not teacher.is_active
+        not _is_user_active_and_enabled(teacher)
         or teacher.role != "teacher"
         or class_id is None
         or subject_id is None
@@ -307,6 +431,112 @@ def is_institutional_class(cls: Optional[Class]) -> bool:
     created without a single legacy Class.teacher_id owner).
     """
     return bool(cls is not None and (cls.academic_unit_id is not None or cls.teacher_id is None))
+
+
+def is_institutional_semester(sem: Optional[Semester]) -> bool:
+    """
+    Returns True if sem is an institutional semester (linked to an AcademicUnit or
+    created without a single legacy Semester.teacher_id owner).
+    """
+    return bool(sem is not None and (sem.academic_unit_id is not None or sem.teacher_id is None))
+
+
+def is_institutional_teacher(db: Session, teacher_id: int) -> bool:
+    """
+    Returns True when the teacher operates inside an institutional context
+    (holds ClassSubjectTeacher assignments, or an Institution exists and the
+    teacher does not own legacy non-institutional classes).
+    """
+    has_cst = (
+        db.query(ClassSubjectTeacher.id)
+        .filter(ClassSubjectTeacher.teacher_id == teacher_id)
+        .first()
+        is not None
+    )
+    if has_cst:
+        return True
+    has_institution = db.query(Institution.id).first() is not None
+    if not has_institution:
+        return False
+    owns_legacy_class = (
+        db.query(Class.id)
+        .filter(Class.teacher_id == teacher_id, Class.academic_unit_id.is_(None))
+        .first()
+        is not None
+    )
+    return not owns_legacy_class
+
+
+def get_teacher_authorized_assignments_in_class(
+    db: Session,
+    cls: Class,
+    teacher_id: int,
+) -> List["Assignment"]:
+    """
+    Authorizes teacher_id to read class-scoped assignment data (gradebook export,
+    Quick Sign grid, semester performance) and returns only assignments belonging
+    to subjects owned by teacher_id in cls. Fails closed with HTTP 403.
+    """
+    from app.models.assignment import Assignment
+
+    assigned_sids = [
+        row[0]
+        for row in db.query(ClassSubjectTeacher.subject_id)
+        .filter(
+            ClassSubjectTeacher.class_id == cls.id,
+            ClassSubjectTeacher.teacher_id == teacher_id,
+        )
+        .all()
+    ]
+
+    if is_institutional_class(cls):
+        if not assigned_sids:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Access denied.",
+            )
+        return (
+            db.query(Assignment)
+            .filter(
+                Assignment.class_id == cls.id,
+                Assignment.subject_id.in_(assigned_sids),
+            )
+            .order_by(Assignment.unit.asc(), Assignment.id.asc())
+            .all()
+        )
+
+    if cls.teacher_id == teacher_id:
+        other_sids = [
+            row[0]
+            for row in db.query(ClassSubjectTeacher.subject_id)
+            .filter(
+                ClassSubjectTeacher.class_id == cls.id,
+                ClassSubjectTeacher.teacher_id != teacher_id,
+            )
+            .all()
+        ]
+        query = db.query(Assignment).filter(Assignment.class_id == cls.id)
+        if other_sids:
+            query = query.filter(
+                (Assignment.subject_id.is_(None)) | (~Assignment.subject_id.in_(other_sids))
+            )
+        return query.order_by(Assignment.unit.asc(), Assignment.id.asc()).all()
+
+    if assigned_sids:
+        return (
+            db.query(Assignment)
+            .filter(
+                Assignment.class_id == cls.id,
+                Assignment.subject_id.in_(assigned_sids),
+            )
+            .order_by(Assignment.unit.asc(), Assignment.id.asc())
+            .all()
+        )
+
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Access denied.",
+    )
 
 
 def verify_teacher_can_manage_class_subject(

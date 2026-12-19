@@ -1,5 +1,14 @@
 from app.models.assignment import Assignment
 from app.models.user import User
+from app.models.auth_security import (
+    AuthToken,
+    RevokedToken,
+    LoginAttempt,
+    VerifiedStudentRecord,
+    UserMFASetting,
+    MFARecoveryCode,
+    SecurityAuditLog,
+)
 from app.models.classroom import Class, ClassEnrollment, Subject
 from app.models.submission import Submission
 from app.models.semester import Semester
@@ -28,6 +37,13 @@ from app.models.submission_version import (
 __all__ = [
     "Assignment",
     "User",
+    "AuthToken",
+    "RevokedToken",
+    "LoginAttempt",
+    "VerifiedStudentRecord",
+    "UserMFASetting",
+    "MFARecoveryCode",
+    "SecurityAuditLog",
     "Class",
     "ClassEnrollment",
     "Subject",

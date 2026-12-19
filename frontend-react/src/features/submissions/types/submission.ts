@@ -13,6 +13,7 @@ export interface GlobalSubmissionItem {
   due_date: string | null;
   is_late: boolean;
   status: "submitted" | "graded" | "released" | string;
+  grading_status?: "UNGRADED" | "DRAFT" | "RELEASED" | string | null;
   grade: number | null;
   feedback: string | null;
   graded_at: string | null;
@@ -28,3 +29,13 @@ export interface GlobalSubmissionItem {
   preview_url: string | null;
 }
 
+export type BulkReleaseResult = {
+  releasedCount: number;
+  failedAssignments: {
+    assignmentId: number;
+    assignmentTitle: string;
+    message: string;
+    status?: number;
+  }[];
+  revoked: boolean;
+};

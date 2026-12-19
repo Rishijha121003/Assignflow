@@ -242,7 +242,7 @@ class TestAuthCookieConfigAndHealthSecurity:
         assert "secure" in set_cookie_logout
         client.cookies.clear()
 
-        # Production / ALLOW_TEACHER_SELF_REGISTRATION=False blocks teacher self-registration (403)
+        # Public Teacher registration is unconditionally rejected (422), even if env override is set
         monkeypatch.setattr(settings, "ENVIRONMENT", "production")
         monkeypatch.setattr(settings, "ALLOW_TEACHER_SELF_REGISTRATION", None)
         blocked = client.post(
@@ -254,7 +254,7 @@ class TestAuthCookieConfigAndHealthSecurity:
                 "role": "teacher",
             },
         )
-        assert blocked.status_code == 403
+        assert blocked.status_code == 422
 
         # Student registration still allowed (201) & Admin registration still rejected (422)
         stu_ok = client.post(
@@ -280,18 +280,19 @@ class TestAuthCookieConfigAndHealthSecurity:
         )
         assert adm_bad.status_code == 422
 
-        # Explicit ALLOW_TEACHER_SELF_REGISTRATION=True overrides environment restriction
+        # Even ALLOW_TEACHER_SELF_REGISTRATION=True cannot bypass backend student-only restriction
         monkeypatch.setattr(settings, "ALLOW_TEACHER_SELF_REGISTRATION", True)
-        allowed = client.post(
+        still_blocked = client.post(
             "/api/auth/register",
             json={
-                "email": f"allowed_t_{uuid.uuid4().hex[:6]}@example.com",
-                "full_name": "Allowed Teacher",
+                "email": f"blocked_override_t_{uuid.uuid4().hex[:6]}@example.com",
+                "full_name": "Still Blocked Teacher",
                 "password": "StrongPassword123!",
                 "role": "teacher",
             },
         )
-        assert allowed.status_code == 201
+        assert still_blocked.status_code == 422
+        assert client.get("/api/auth/config").json()["teacher_self_registration_enabled"] is False
         client.cookies.clear()
 
     def test_expired_and_tampered_jwt_and_sanitized_health_error(self, client, db_engine):

@@ -1,13 +1,18 @@
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { Input } from "@/components/ui/Input";
+import { AuthContext } from "@/features/auth/useAuth";
 import { toLocalDateKey } from "@/features/calendar/utils/dateUtils";
 import { useCreateSemester, useUpdateSemester } from "../hooks/useSemesters";
 import { semesterFormSchema, type SemesterFormValues } from "../schemas/semesterSchemas";
-import type { SemesterResponse } from "../types/semester";
+import {
+  canTeacherManageSemester,
+  isInstitutionalSemester,
+  type SemesterResponse,
+} from "../types/semester";
 
 interface SemesterFormDialogProps {
   open: boolean;
@@ -30,11 +35,17 @@ export function SemesterFormDialog({
   onClose,
   editingSemester,
 }: SemesterFormDialogProps) {
+  const auth = useContext(AuthContext);
+  const currentUserId = auth?.user?.id;
   const createMutation = useCreateSemester();
   const updateMutation = useUpdateSemester();
   const [serverError, setServerError] = useState<string | null>(null);
 
   const isEditing = Boolean(editingSemester);
+  const isBlockedEdit =
+    Boolean(editingSemester) &&
+    (isInstitutionalSemester(editingSemester) ||
+      !canTeacherManageSemester(editingSemester, currentUserId));
 
   const {
     register,
@@ -84,6 +95,10 @@ export function SemesterFormDialog({
 
   const onSubmit = async (values: SemesterFormValues) => {
     setServerError(null);
+    if (isBlockedEdit) {
+      setServerError("Institutional or unowned semesters are managed by your Admin and cannot be edited here.");
+      return;
+    }
     try {
       if (editingSemester) {
         await updateMutation.mutateAsync({

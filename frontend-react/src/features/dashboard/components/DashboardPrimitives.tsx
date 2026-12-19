@@ -1,7 +1,6 @@
 import type { ReactNode } from "react";
 import { Calendar } from "lucide-react";
 import { Link } from "react-router-dom";
-import { Card } from "@/components/ui/Card";
 import { cn } from "@/lib/utils/cn";
 
 interface DashboardHeaderProps {
@@ -23,17 +22,17 @@ export function DashboardHeader({
   });
 
   return (
-    <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+    <div className="flex flex-col md:flex-row md:items-center justify-between gap-3.5">
       <div className="min-w-0">
-        <h1 className="text-2xl sm:text-[28px] font-extrabold text-[#111B3A] tracking-tight break-words [overflow-wrap:anywhere]">
-          Welcome back, {firstName}! <span aria-hidden="true">👋</span>
+        <h1 className="font-display text-[22px] sm:text-[26px] font-bold tracking-[-0.3px] text-[#181A33] break-words [overflow-wrap:anywhere]">
+          Welcome back, {firstName}!
         </h1>
-        <p className="text-sm text-[#64748B] mt-1">{subtitle}</p>
+        <p className="text-sm text-[#5C6278] mt-0.5">{subtitle}</p>
       </div>
-      <div className="flex flex-wrap items-center gap-2.5">
-        <div className="inline-flex items-center gap-2 rounded-full border border-[#E5ECFA] bg-white/95 px-3.5 py-2 text-xs font-semibold text-[#111B3A] shadow-xs">
-          <Calendar className="h-3.5 w-3.5 text-[#3478F6]" />
-          <span>{formattedDate}</span>
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="inline-flex items-center gap-2 rounded-full border border-[#E4E8F2] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#181A33]">
+          <Calendar className="h-3.5 w-3.5 text-[#5B52E5]" />
+          <span className="font-mono tabular-nums">{formattedDate}</span>
         </div>
         {actions}
       </div>
@@ -51,40 +50,35 @@ const PASTEL_STYLES: Record<
     iconText: string;
     pillBg: string;
     pillText: string;
-    waveColor: string;
   }
 > = {
-  blue: {
-    cardBg: "bg-gradient-to-br from-white via-white to-[#E8F1FF]/70",
-    iconBg: "bg-[#E8F1FF]",
-    iconText: "text-[#3478F6]",
-    pillBg: "bg-[#E8F1FF]",
-    pillText: "text-[#3478F6]",
-    waveColor: "#93C5FD",
-  },
-  green: {
-    cardBg: "bg-gradient-to-br from-white via-white to-[#E7F8F0]/75",
-    iconBg: "bg-[#E7F8F0]",
-    iconText: "text-[#10B981]",
-    pillBg: "bg-[#E7F8F0]",
-    pillText: "text-[#059669]",
-    waveColor: "#6EE7B7",
-  },
   purple: {
-    cardBg: "bg-gradient-to-br from-white via-white to-[#F1EAFE]/75",
-    iconBg: "bg-[#F1EAFE]",
-    iconText: "text-[#7C3AED]",
-    pillBg: "bg-[#F1EAFE]",
-    pillText: "text-[#7C3AED]",
-    waveColor: "#C4B5FD",
+    cardBg: "bg-[#EAE8FE] border-[#E4E8F2]",
+    iconBg: "bg-[#5B52E5]",
+    iconText: "text-white",
+    pillBg: "bg-white",
+    pillText: "text-[#5B52E5]",
+  },
+  blue: {
+    cardBg: "bg-[#E1F2FE] border-[#E4E8F2]",
+    iconBg: "bg-[#4A80E8]",
+    iconText: "text-white",
+    pillBg: "bg-white",
+    pillText: "text-[#1E4E8C]",
   },
   orange: {
-    cardBg: "bg-gradient-to-br from-white via-white to-[#FFF1E4]/80",
-    iconBg: "bg-[#FFF1E4]",
-    iconText: "text-[#F97316]",
-    pillBg: "bg-[#FFF1E4]",
-    pillText: "text-[#EA580C]",
-    waveColor: "#FDBA74",
+    cardBg: "bg-[#FCE9DC] border-[#E4E8F2]",
+    iconBg: "bg-[#E9782D]",
+    iconText: "text-white",
+    pillBg: "bg-white",
+    pillText: "text-[#9A3D08]",
+  },
+  green: {
+    cardBg: "bg-[#E0F7E6] border-[#E4E8F2]",
+    iconBg: "bg-[#116530]",
+    iconText: "text-white",
+    pillBg: "bg-white",
+    pillText: "text-[#116530]",
   },
 };
 
@@ -108,70 +102,39 @@ export function KpiCard({
   const palette = PASTEL_STYLES[tone];
 
   const inner = (
-    <Card
+    <div
       className={cn(
-        "relative overflow-hidden p-5 h-full flex flex-col justify-center transition-all",
+        "rounded-[18px] border p-4 h-full flex items-center justify-between gap-3 transition-all duration-150",
         palette.cardBg,
-        to && "hover:border-[#3478F6]/40 hover:shadow-[0_12px_28px_-6px_rgba(52,120,246,0.14)]"
+        to && "hover:-translate-y-0.5 hover:shadow-sm"
       )}
     >
-      <div className="relative z-10 flex items-center justify-between gap-3">
-        <div className="flex items-center gap-3.5 min-w-0">
-          <div
-            className={cn(
-              "h-12 w-12 rounded-full flex items-center justify-center shrink-0",
-              palette.iconBg,
-              palette.iconText
-            )}
-          >
-            {icon}
-          </div>
-          <div className="min-w-0">
-            <div className="text-[28px] leading-tight font-extrabold text-[#111B3A] tracking-tight">
-              {value}
-            </div>
-            <div className="text-xs font-medium text-[#64748B] truncate mt-0.5">{label}</div>
-          </div>
-        </div>
+      <div className="flex flex-col gap-0.5 min-w-0">
+        <span
+          className={cn(
+            "flex h-9 w-9 items-center justify-center rounded-[11px] shrink-0 mb-1",
+            palette.iconBg,
+            palette.iconText
+          )}
+        >
+          {icon}
+        </span>
+        <span className="text-[12px] font-medium text-[#5C6278] truncate">{label}</span>
+        <span className="font-display text-[30px] leading-[36px] font-bold text-[#181A33] tabular-nums">
+          {value}
+        </span>
         {meta ? (
-          <span
-            className={cn(
-              "inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-semibold shrink-0 self-start",
-              palette.pillBg,
-              palette.pillText
-            )}
-          >
-            {meta}
-          </span>
+          <span className="text-[12px] font-medium text-[#116530] truncate">{meta}</span>
         ) : null}
       </div>
-
-      <svg
-        aria-hidden="true"
-        viewBox="0 0 180 48"
-        className="pointer-events-none absolute bottom-0 right-0 h-10 w-36 opacity-45"
-        preserveAspectRatio="none"
-      >
-        <path
-          d="M0,38 C35,28 55,10 95,22 C130,32 150,8 180,14 L180,48 L0,48 Z"
-          fill={palette.waveColor}
-          fillOpacity="0.35"
-        />
-        <path
-          d="M0,42 C40,32 65,16 105,26 C138,34 156,14 180,20"
-          fill="none"
-          stroke={palette.waveColor}
-          strokeWidth="2"
-        />
-      </svg>
-    </Card>
+    </div>
   );
 
   if (to) {
     return (
       <Link
         to={to}
-        className="block h-full focus:outline-none focus-visible:ring-2 focus-visible:ring-[#3478F6] rounded-[20px]"
+        className="block h-full focus:outline-none focus-visible:ring-2 focus-visible:ring-[#5B52E5] rounded-[18px]"
       >
         {inner}
       </Link>
@@ -193,34 +156,28 @@ export function CircularProgressRing({
   caption = "Keep it up!",
 }: CircularProgressRingProps) {
   const clamped = Math.max(0, Math.min(100, Math.round(percentage)));
-  const radius = 58;
+  const radius = 52;
   const circumference = 2 * Math.PI * radius;
   const offset = circumference - (clamped / 100) * circumference;
 
   return (
     <div className="relative inline-flex items-center justify-center shrink-0">
-      <svg width="152" height="152" viewBox="0 0 152 152" className="-rotate-90">
-        <defs>
-          <linearGradient id="afProgressGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" stopColor="#3478F6" />
-            <stop offset="100%" stopColor="#7C3AED" />
-          </linearGradient>
-        </defs>
+      <svg width="136" height="136" viewBox="0 0 136 136" className="-rotate-90">
         <circle
-          cx="76"
-          cy="76"
+          cx="68"
+          cy="68"
           r={radius}
           fill="none"
-          stroke="#E8F1FF"
-          strokeWidth="12"
+          stroke="#E4E8F2"
+          strokeWidth="11"
         />
         <circle
-          cx="76"
-          cy="76"
+          cx="68"
+          cy="68"
           r={radius}
           fill="none"
-          stroke="url(#afProgressGrad)"
-          strokeWidth="12"
+          stroke="#5B52E5"
+          strokeWidth="11"
           strokeLinecap="round"
           strokeDasharray={circumference}
           strokeDashoffset={offset}
@@ -228,9 +185,11 @@ export function CircularProgressRing({
         />
       </svg>
       <div className="absolute inset-0 flex flex-col items-center justify-center text-center px-3">
-        <span className="text-3xl font-extrabold text-[#111B3A] tracking-tight">{clamped}%</span>
-        <span className="text-[11px] font-semibold text-[#64748B] mt-0.5">{label}</span>
-        <span className="text-[10px] text-slate-400">{caption}</span>
+        <span className="font-display text-2xl font-bold text-[#181A33] tabular-nums">
+          {clamped}%
+        </span>
+        <span className="text-[11px] font-medium text-[#5C6278] mt-0.5">{label}</span>
+        <span className="text-[10px] text-[#5C6278]/80">{caption}</span>
       </div>
     </div>
   );
@@ -259,7 +218,7 @@ export function ProgressMetricRow({
   const clamped = Math.max(0, Math.min(100, Math.round(percentage)));
 
   return (
-    <div className="space-y-2">
+    <div className="space-y-1.5">
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 min-w-0">
           <span
@@ -271,14 +230,14 @@ export function ProgressMetricRow({
           >
             {icon}
           </span>
-          <span className="text-xs sm:text-sm font-semibold text-[#111B3A] truncate">{label}</span>
+          <span className="text-xs sm:text-sm font-semibold text-[#181A33] truncate">{label}</span>
         </div>
         <div className="flex items-center gap-2 shrink-0">
-          <span className="text-sm font-extrabold text-[#111B3A]">{valueLabel}</span>
+          <span className="text-sm font-bold text-[#181A33] tabular-nums">{valueLabel}</span>
           {badgeText ? (
             <span
               className={cn(
-                "rounded-full px-2 py-0.5 text-[10px] font-semibold",
+                "rounded-full border border-[#E4E8F2] px-2 py-0.5 text-[10px] font-semibold tabular-nums",
                 palette.pillBg,
                 palette.pillText
               )}
@@ -288,7 +247,7 @@ export function ProgressMetricRow({
           ) : null}
         </div>
       </div>
-      <div className="h-2 w-full rounded-full bg-[#EEF3FF] overflow-hidden">
+      <div className="h-2 w-full rounded-full bg-[#EEF1F8] overflow-hidden">
         <div
           className={cn("h-full rounded-full transition-all duration-500", barColorClass)}
           style={{ width: `${clamped}%` }}
@@ -318,7 +277,7 @@ export function StatusDistributionBar({
 }: StatusDistributionBarProps) {
   if (total <= 0) {
     return (
-      <div className="rounded-xl border border-dashed border-[#E5ECFA] bg-[#F5F8FF]/70 px-4 py-4 text-center text-xs text-[#64748B]">
+      <div className="rounded-[14px] border border-dashed border-[#E4E8F2] bg-[#F4F6FB] px-4 py-4 text-center text-xs text-[#5C6278]">
         {emptyMessage}
       </div>
     );
@@ -326,7 +285,7 @@ export function StatusDistributionBar({
 
   return (
     <div className="space-y-3">
-      <div className="h-2.5 w-full rounded-full bg-[#EEF3FF] overflow-hidden flex">
+      <div className="h-2.5 w-full rounded-full bg-[#EEF1F8] overflow-hidden flex">
         {segments.map((seg) => {
           if (seg.count <= 0) return null;
           const pct = Math.max(4, Math.round((seg.count / total) * 100));
@@ -344,13 +303,13 @@ export function StatusDistributionBar({
         {segments.map((seg) => (
           <div
             key={seg.label}
-            className="rounded-xl border border-[#E5ECFA] bg-white/80 px-3 py-2 flex items-center justify-between gap-2"
+            className="rounded-[12px] border border-[#E4E8F2] bg-white px-3 py-2 flex items-center justify-between gap-2"
           >
             <div className="flex items-center gap-1.5 min-w-0">
               <span className={cn("h-2 w-2 rounded-full shrink-0", seg.dotClass)} />
-              <span className="text-xs font-medium text-[#64748B] truncate">{seg.label}</span>
+              <span className="text-xs font-medium text-[#5C6278] truncate">{seg.label}</span>
             </div>
-            <span className="text-xs font-bold text-[#111B3A]">{seg.count}</span>
+            <span className="text-xs font-bold text-[#181A33] tabular-nums">{seg.count}</span>
           </div>
         ))}
       </div>

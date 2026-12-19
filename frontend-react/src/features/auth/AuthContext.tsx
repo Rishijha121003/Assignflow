@@ -3,11 +3,13 @@ import { useQueryClient } from "@tanstack/react-query";
 import { registerUnauthorizedHandler, setStoredToken } from "@/lib/api/client";
 import type { LoginPayload, RegisterPayload, UserResponse } from "@/types/auth";
 import {
+  MfaChallengeRequiredError,
   fetchCurrentUser,
   loginWithCredentials,
   logoutSession,
   registerAccount,
 } from "./authApi";
+import { isValidUserRole } from "./roleUtils";
 import { AuthContext, type AuthStatus } from "./useAuth";
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -41,6 +43,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setStatus("checking");
     try {
       const me = await fetchCurrentUser();
+      if (!isValidUserRole(me.role)) {
+        throw new Error("Unsupported account role returned by server.");
+      }
       setUser(me);
       setStatus("authenticated");
       setSessionExpired(false);
@@ -59,6 +64,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const login = useCallback(
     async (payload: LoginPayload) => {
       const res = await loginWithCredentials(payload);
+      if (res.mfa_required && res.mfa_challenge_token) {
+        throw new MfaChallengeRequiredError(
+          res.mfa_challenge_token,
+          res.mfa_expires_in_seconds ?? 300
+        );
+      }
+      if (!res.user || !isValidUserRole(res.user.role)) {
+        setStoredToken(null);
+        throw new Error("Unsupported account role returned by server.");
+      }
       setUser(res.user);
       setStatus("authenticated");
       setSessionExpired(false);
@@ -72,6 +87,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const register = useCallback(
     async (payload: RegisterPayload) => {
       const res = await registerAccount(payload);
+      if (!res.user || !isValidUserRole(res.user.role)) {
+        setStoredToken(null);
+        throw new Error("Unsupported account role returned by server.");
+      }
       setUser(res.user);
       setStatus("authenticated");
       setSessionExpired(false);
@@ -83,12 +102,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const logout = useCallback(async () => {
-    await logoutSession();
-    setUser(null);
-    setStatus("unauthenticated");
-    setSessionExpired(false);
-    handlingUnauthorizedRef.current = false;
-    queryClient.clear();
+    try {
+      await logoutSession();
+    } catch (err) {
+      console.warn("Logout API request failed; local session cleared.", err);
+    } finally {
+      setStoredToken(null);
+      setUser(null);
+      setStatus("unauthenticated");
+      setSessionExpired(false);
+      handlingUnauthorizedRef.current = false;
+      queryClient.clear();
+    }
   }, [queryClient]);
 
   return (

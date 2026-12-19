@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/Button";
 import { Card, CardContent } from "@/components/ui/Card";
 import { Dialog } from "@/components/ui/Dialog";
 import { Badge, EmptyState, ErrorState, LoadingState } from "@/components/ui/StateFeedback";
+import { AccessRestrictedView } from "@/features/auth/ProtectedRoute";
 import { useAuth } from "@/features/auth/useAuth";
 import { useClassesList, useClassSubjects } from "@/features/classes/hooks/useClasses";
 import { AddResourceDialog } from "../components/AddResourceDialog";
@@ -13,9 +14,10 @@ import { RESOURCE_CATEGORIES, type ClassResourceResponse } from "../types/resour
 
 export function ResourcesPage() {
   const { user } = useAuth();
+  const isAcademicRole = user?.role === "teacher" || user?.role === "student";
   const isTeacher = user?.role === "teacher";
 
-  const classesQuery = useClassesList(Boolean(user));
+  const classesQuery = useClassesList(Boolean(user && isAcademicRole));
   const classes = useMemo(() => classesQuery.data ?? [], [classesQuery.data]);
 
   const [selectedClassId, setSelectedClassId] = useState<number | null>(null);
@@ -69,6 +71,10 @@ export function ResourcesPage() {
       setDownloadingId(null);
     }
   };
+
+  if (!isAcademicRole) {
+    return <AccessRestrictedView role={user?.role} />;
+  }
 
   const handleDelete = async () => {
     if (!deleteTarget) return;

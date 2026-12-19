@@ -3,6 +3,7 @@ import { z } from "zod";
 export const assignmentFormSchema = z.object({
   title: z.string().trim().min(1, "Title is required").max(200, "Max 200 characters"),
   subject: z.string().trim().min(1, "Subject is required").max(100, "Max 100 characters"),
+  subject_id: z.string().optional(),
   description: z.string().optional(),
   due_date: z.string().min(1, "Due date is required"),
   status: z.enum(["active", "draft", "closed"]),

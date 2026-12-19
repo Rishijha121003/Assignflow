@@ -1,8 +1,8 @@
-# AssignFlow v1.0.0 - Reference Deployment & Operations Guide
+# AssignFlow v2.0.0 - Reference Deployment & Operations Guide
 
 This guide documents the reference cloud deployment setup for **AssignFlow** — a **portfolio / placement demonstration project** — using Render Static Site + Render Web Service + Neon PostgreSQL + S3-compatible Object Storage.
 
-> **Scope Note:** AssignFlow `v1.0.0` is a portfolio/demonstration project, not an officially adopted institutional production system. In-app notifications are implemented, while outbound email notifications (SMTP delivery) are deferred to a future version.
+> **Scope Note:** AssignFlow `v2.0.0` is a portfolio/demonstration project, not an officially adopted institutional production system. In-app notifications are implemented, while outbound email notifications (SMTP delivery) are deferred to a future version.
 
 ---
 
@@ -23,17 +23,17 @@ For standard Linux servers and container environments, use Uvicorn with multiple
 
 ```bash
 # Production start command (bind to all interfaces, multi-worker)
-PYTHONPATH=backend .venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 2 --proxy-headers
+PYTHONPATH=backend .venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 2 --proxy-headers --forwarded-allow-ips=<TRUSTED_PROXY_IP_OR_CIDR>
 ```
 
 - `--workers 2` (or `2 * CPU cores + 1`): Scales request processing across CPU cores.
-- `--proxy-headers`: Ensures client IP addresses, HTTPS schemes, and host headers are properly passed from reverse proxies.
+- `--proxy-headers --forwarded-allow-ips=...`: Ensures client IP addresses, HTTPS schemes, and host headers are properly passed from your trusted reverse proxy only. Do not leave forwarded headers wide open on directly exposed servers.
 
 ### Database Pre-Deploy Migration Command
 Before starting the web application process or routing live traffic, apply database migrations:
 
 ```bash
-# Apply migrations to head revision (6b6cc41f1683)
+# Apply migrations to head revision (b7d9f3a12c4e)
 .venv/bin/alembic -c alembic.ini upgrade head
 ```
 
@@ -151,11 +151,14 @@ If the database connection is lost or unreachable, the endpoint returns HTTP sta
 
 ## 6. Pre-Launch Checklist
 
-- [ ] Production PostgreSQL database (Neon) provisioned with `assignflow` schema permissions.
-- [ ] Database migrations applied (`alembic -c alembic.ini upgrade head` -> `6b6cc41f1683`).
+- [ ] Production PostgreSQL database (Neon) provisioned with `assignflow` schema permissions and backed up before migrating.
+- [ ] Database migrations applied (`alembic -c alembic.ini upgrade head` -> `b7d9f3a12c4e`).
 - [ ] `SECRET_KEY` generated (`openssl rand -hex 32`) and set in production environment.
+- [ ] Dedicated `MFA_ENCRYPTION_KEY` generated (`openssl rand -hex 32`) and set in production environment (required in `production`/`staging`).
+- [ ] `FRONTEND_BASE_URL` (or `CANONICAL_URL`) set to the exact HTTPS production frontend domain (localhost URLs are rejected in `production`/`staging`).
 - [ ] `ENVIRONMENT=production` and `DEBUG=False` configured.
 - [ ] `ALLOWED_ORIGINS` configured with the exact production frontend domain(s).
+- [ ] `COOKIE_SECURE=true` (auto-enforced when `ENVIRONMENT != development` and `DEBUG=False`).
 - [ ] `STORAGE_BACKEND=s3` with all 5 `S3_*` variables configured (or persistent disk mounted with `STORAGE_DIR`).
 - [ ] Render Static Site SPA rewrite rule configured (`Source: /*`, `Destination: /index.html`, `Action: Rewrite`).
 - [ ] TLS certificate active and HTTP traffic redirected to HTTPS.

@@ -568,7 +568,15 @@ class TestControlledBootstrapAndMilestone1Operations:
             headers=admin_headers,
         )
         assert react.status_code == 200
-        assert client.get("/api/institution/teaching-assignments", headers=t_headers).status_code == 200
+        # Pre-suspension JWT remains permanently revoked (token_version bumped on suspension)
+        assert client.get("/api/institution/teaching-assignments", headers=t_headers).status_code == 401
+        t_relogin = client.post(
+            "/api/auth/login",
+            json={"email": teacher_email, "password": "ProfPassword123!"},
+        )
+        assert t_relogin.status_code == 200
+        t_new_headers = {"Authorization": f"Bearer {t_relogin.json()['access_token']}"}
+        assert client.get("/api/institution/teaching-assignments", headers=t_new_headers).status_code == 200
 
         # Cannot deactivate non-teacher via teacher status endpoint (400), and cross-unit Admin gets 403
         assert (

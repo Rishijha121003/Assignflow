@@ -1,3 +1,4 @@
+import { AccessRestrictedView } from "@/features/auth/ProtectedRoute";
 import { useAuth } from "@/features/auth/useAuth";
 import { StudentAssignmentsPage } from "./StudentAssignmentsPage";
 import { TeacherAssignmentsPage } from "./TeacherAssignmentsPage";
@@ -9,6 +10,10 @@ export function AssignmentsPage() {
     return <TeacherAssignmentsPage />;
   }
 
-  return <StudentAssignmentsPage />;
+  if (user?.role === "student") {
+    return <StudentAssignmentsPage />;
+  }
+
+  return <AccessRestrictedView role={user?.role} />;
 }
 

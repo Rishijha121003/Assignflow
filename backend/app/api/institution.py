@@ -1,6 +1,6 @@
-from typing import List
+from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
 from app.api.classes import serialize_class
@@ -27,15 +27,22 @@ from app.schemas.institution import (
     InstitutionOverviewResponse,
     InstitutionResponse,
     InstitutionalTeacherResponse,
+    SecurityAuditLogPageResponse,
+    SecurityAuditLogResponse,
     TeacherCreateRequest,
+    TeacherInviteRequest,
     TeacherStatusUpdateRequest,
     UnitClassCreate,
     UnitClassUpdate,
     UnitSemesterCreate,
     UnitSubjectCreate,
     UnitSubjectUpdate,
+    VerifiedStudentCreateRequest,
+    VerifiedStudentResponse,
 )
+from app.schemas.policy import ClassPolicyResponse, ClassPolicyUpdate
 from app.schemas.semester import SemesterResponse
+from app.services.policy_service import apply_class_policy_update, get_class_policy as get_class_policy_row
 from app.services.institution_service import (
     assign_or_reassign_subject_teacher,
     create_academic_unit,
@@ -43,17 +50,23 @@ from app.services.institution_service import (
     create_unit_class,
     create_unit_semester,
     create_unit_teacher,
+    create_unit_verified_student,
     delete_class_subject_for_admin,
     enroll_student_in_class_for_admin,
     get_institution,
     list_admin_academic_units,
     list_class_students_for_admin,
     list_class_subjects_for_admin,
+    list_scoped_security_audit_logs,
     list_unit_classes,
     list_unit_semesters,
     list_unit_teachers,
+    list_unit_verified_students,
     list_visible_academic_units,
+    reinvite_unit_teacher,
     remove_student_from_class_for_admin,
+    revoke_unit_teacher_invite,
+    revoke_unit_verified_student,
     serialize_cst,
     unassign_subject_teacher,
     update_academic_unit,
@@ -143,7 +156,7 @@ def list_scoped_unit_teachers(
     "/units/{unit_id}/teachers",
     response_model=InstitutionalTeacherResponse,
     status_code=status.HTTP_201_CREATED,
-    summary="Create a teacher account within a scoped academic unit (Admin only)",
+    summary="Create or invite a teacher account within a scoped academic unit (Admin only)",
 )
 def create_scoped_unit_teacher(
     unit_id: int,
@@ -152,6 +165,97 @@ def create_scoped_unit_teacher(
     db: Session = Depends(get_db),
 ):
     return create_unit_teacher(db, unit_id, admin, payload)
+
+
+@router.post(
+    "/units/{unit_id}/teachers/invite",
+    response_model=InstitutionalTeacherResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Invite a teacher account with a single-use expiring activation link (Admin only)",
+)
+def invite_scoped_unit_teacher(
+    unit_id: int,
+    payload: TeacherInviteRequest,
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    return create_unit_teacher(
+        db,
+        unit_id,
+        admin,
+        TeacherCreateRequest(email=payload.email, full_name=payload.full_name, password=None),
+    )
+
+
+@router.post(
+    "/units/{unit_id}/teachers/{teacher_id}/reinvite",
+    response_model=InstitutionalTeacherResponse,
+    summary="Re-issue a single-use activation link for an invited teacher (Admin only)",
+)
+def reinvite_scoped_unit_teacher(
+    unit_id: int,
+    teacher_id: int,
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    return reinvite_unit_teacher(db, unit_id, teacher_id, admin)
+
+
+@router.post(
+    "/units/{unit_id}/teachers/{teacher_id}/revoke-invite",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Revoke unused invitation links for an invited teacher (Admin only)",
+)
+def revoke_scoped_unit_teacher_invite(
+    unit_id: int,
+    teacher_id: int,
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    revoke_unit_teacher_invite(db, unit_id, teacher_id, admin)
+
+
+@router.get(
+    "/units/{unit_id}/student-roster",
+    response_model=List[VerifiedStudentResponse],
+    summary="List verified student roster records inside a scoped academic unit (Admin only)",
+)
+def list_scoped_unit_student_roster(
+    unit_id: int,
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    return [VerifiedStudentResponse.model_validate(r) for r in list_unit_verified_students(db, unit_id, admin)]
+
+
+@router.post(
+    "/units/{unit_id}/student-roster",
+    response_model=VerifiedStudentResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Add a student to the verified institutional roster (Admin only)",
+)
+def create_scoped_unit_student_roster(
+    unit_id: int,
+    payload: VerifiedStudentCreateRequest,
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    record = create_unit_verified_student(db, unit_id, admin, payload)
+    return VerifiedStudentResponse.model_validate(record)
+
+
+@router.delete(
+    "/units/{unit_id}/student-roster/{record_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Revoke a pending verified student roster record (Admin only)",
+)
+def revoke_scoped_unit_student_roster(
+    unit_id: int,
+    record_id: int,
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    revoke_unit_verified_student(db, unit_id, record_id, admin)
 
 
 @router.patch(
@@ -428,3 +532,77 @@ def list_my_teaching_assignments(
         .all()
     )
     return [serialize_cst(r) for r in rows]
+
+
+def _get_admin_scoped_class_or_404(db: Session, class_id: int, admin: User) -> Class:
+    cls = db.query(Class).filter(Class.id == class_id).first()
+    if not cls:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Class with ID {class_id} not found.",
+        )
+    return require_admin_class_scope(db, cls, admin)
+
+
+@router.get(
+    "/classes/{class_id}/policy",
+    response_model=ClassPolicyResponse,
+    summary="Read institutional class policy defaults (Scoped Admin)",
+)
+def get_admin_class_policy(
+    class_id: int,
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    _get_admin_scoped_class_or_404(db, class_id, admin)
+    policy = get_class_policy_row(db, class_id)
+    if not policy:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No policy configured for this class yet.",
+        )
+    return policy
+
+
+@router.put(
+    "/classes/{class_id}/policy",
+    response_model=ClassPolicyResponse,
+    summary="Configure institutional class policy defaults (Scoped Admin)",
+)
+def update_admin_class_policy(
+    class_id: int,
+    payload: ClassPolicyUpdate,
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    _get_admin_scoped_class_or_404(db, class_id, admin)
+    return apply_class_policy_update(db, class_id, payload)
+
+
+@router.get(
+    "/audit-logs",
+    response_model=SecurityAuditLogPageResponse,
+    summary="Read scoped security audit events (Admin only, append-only)",
+)
+def get_security_audit_logs(
+    event_type: Optional[str] = Query(None, max_length=64),
+    outcome: Optional[str] = Query(None, pattern="^(success|failure|denied)$"),
+    limit: int = Query(50, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    items, total = list_scoped_security_audit_logs(
+        db,
+        admin,
+        event_type=event_type,
+        outcome=outcome,
+        limit=limit,
+        offset=offset,
+    )
+    return SecurityAuditLogPageResponse(
+        items=[SecurityAuditLogResponse.model_validate(item) for item in items],
+        total=total,
+        limit=limit,
+        offset=offset,
+    )

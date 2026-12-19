@@ -1,3 +1,5 @@
+from datetime import timedelta
+import secrets
 from typing import List, Optional
 
 from fastapi import HTTPException, status
@@ -10,7 +12,9 @@ from app.core.auth import (
     require_admin_class_scope,
     require_admin_unit_scope,
 )
-from app.core.security import hash_password
+from app.core.config import settings
+from app.core.security import hash_password, normalize_email
+from app.models.auth_security import SecurityAuditLog, VerifiedStudentRecord
 from app.models.classroom import Class, ClassEnrollment, Subject, generate_join_code
 from app.models.institution import (
     AcademicUnit,
@@ -33,7 +37,16 @@ from app.schemas.institution import (
     UnitClassUpdate,
     UnitSemesterCreate,
     UnitSubjectUpdate,
+    VerifiedStudentCreateRequest,
 )
+from app.services.auth_security_service import (
+    build_auth_action_url,
+    create_auth_token,
+    get_latest_invitation_token,
+    invalidate_user_tokens,
+    record_security_event,
+)
+from app.services.notification_service import send_email_safe
 
 
 def get_institution(db: Session) -> Optional[Institution]:
@@ -325,7 +338,12 @@ def assign_or_reassign_subject_teacher(
         )
 
     teacher = db.query(User).filter(User.id == payload.teacher_id).first()
-    if not teacher or not teacher.is_active or teacher.role != "teacher":
+    if (
+        not teacher
+        or not teacher.is_active
+        or (getattr(teacher, "account_status", "active") or "active") != "active"
+        or teacher.role != "teacher"
+    ):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Target user must be an active teacher account.",
@@ -518,12 +536,27 @@ def list_unit_teachers(
     active_only: bool = False,
 ) -> List[InstitutionalTeacherResponse]:
     """List teacher accounts visible to an Admin scoped to unit_id."""
-    require_admin_unit_scope(db, unit_id, admin)
+    unit = require_admin_unit_scope(db, unit_id, admin)
+    allowed_ids = set(get_admin_unit_ids(db, admin))
     query = db.query(User).filter(User.role == "teacher")
     if active_only:
         query = query.filter(User.is_active.is_(True))
     teachers = query.order_by(User.full_name.asc(), User.id.asc()).all()
     counts = _teacher_unit_assignment_counts(db, unit_id)
+
+    visible_teachers = []
+    for t in teachers:
+        status_val = getattr(t, "account_status", "active") or "active"
+        if status_val in ("invited", "pending_activation"):
+            latest_inv = get_latest_invitation_token(db, t.id)
+            if latest_inv is None:
+                continue
+            if latest_inv.institution_id is not None and latest_inv.institution_id != unit.institution_id:
+                continue
+            if latest_inv.academic_unit_id is not None and latest_inv.academic_unit_id not in allowed_ids:
+                continue
+        visible_teachers.append(t)
+
     return [
         InstitutionalTeacherResponse(
             id=t.id,
@@ -531,11 +564,103 @@ def list_unit_teachers(
             full_name=t.full_name,
             role=t.role,
             is_active=t.is_active,
+            account_status=getattr(t, "account_status", "active") or "active",
             assigned_subject_count=counts.get(t.id, 0),
             created_at=t.created_at,
         )
-        for t in teachers
+        for t in visible_teachers
     ]
+
+
+def _verify_admin_invitation_scope(
+    db: Session,
+    teacher: User,
+    unit: AcademicUnit,
+    admin: User,
+    *,
+    action: str,
+) -> None:
+    """
+    Ensures a Department/School Admin can only manage (resend/revoke) invitations
+    issued within their authorized academic-unit scope and institution.
+    """
+    latest_inv = get_latest_invitation_token(db, teacher.id)
+    allowed_ids = set(get_admin_unit_ids(db, admin))
+    if latest_inv is None:
+        record_security_event(
+            db,
+            event_type="authorization_denied",
+            outcome="denied",
+            actor_user_id=admin.id,
+            target_user_id=teacher.id,
+            institution_id=unit.institution_id,
+            academic_unit_id=unit.id,
+            detail=f"Admin denied {action}: invitation has no unit scope binding",
+        )
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied: You do not have administrative scope for this teacher invitation.",
+        )
+    if latest_inv.institution_id != unit.institution_id or latest_inv.academic_unit_id not in allowed_ids:
+        record_security_event(
+            db,
+            event_type="authorization_denied",
+            outcome="denied",
+            actor_user_id=admin.id,
+            target_user_id=teacher.id,
+            institution_id=unit.institution_id,
+            academic_unit_id=unit.id,
+            detail=f"Admin denied {action}: invitation belongs to another unit or institution",
+        )
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied: This invitation belongs to another academic unit or institution.",
+        )
+
+
+def _issue_teacher_invitation(
+    db: Session,
+    teacher: User,
+    admin: User,
+    *,
+    unit: AcademicUnit,
+    event_type: str,
+) -> tuple[str, str, object, bool]:
+    raw_token, token_row = create_auth_token(
+        db,
+        user_id=teacher.id,
+        purpose="invitation",
+        expires_delta=timedelta(hours=settings.INVITATION_TOKEN_EXPIRE_HOURS),
+        created_by_id=admin.id,
+        target_email=teacher.email,
+        institution_id=unit.institution_id,
+        academic_unit_id=unit.id,
+    )
+    record_security_event(
+        db,
+        event_type=event_type,
+        outcome="success",
+        actor_user_id=admin.id,
+        target_user_id=teacher.id,
+        institution_id=unit.institution_id,
+        academic_unit_id=unit.id,
+        detail=f"Teacher invitation issued (unit_id={unit.id})",
+        commit=False,
+    )
+    db.commit()
+    db.refresh(teacher)
+    invitation_url = build_auth_action_url("/activate", raw_token)
+    email_sent = send_email_safe(
+        teacher.email,
+        "Activate your AssignFlow teacher account",
+        (
+            f"Hello {teacher.full_name},\n\n"
+            f"You have been invited to AssignFlow. Use this single-use link to set your password "
+            f"(expires in {settings.INVITATION_TOKEN_EXPIRE_HOURS} hours):\n\n{invitation_url}\n"
+        ),
+        sensitive=True,
+    )
+    return raw_token, invitation_url, token_row.expires_at, email_sent
 
 
 def create_unit_teacher(
@@ -544,9 +669,14 @@ def create_unit_teacher(
     admin: User,
     payload: TeacherCreateRequest,
 ) -> InstitutionalTeacherResponse:
-    """Create a new Teacher account on behalf of a scoped Admin."""
-    require_admin_unit_scope(db, unit_id, admin)
-    email_clean = payload.email.strip().lower()
+    """
+    Create a Teacher account on behalf of a scoped Admin.
+    When payload.password is omitted, creates an 'invited' account with a single-use
+    expiring activation link (recommended). When payload.password is provided, creates
+    an active account directly for backward compatibility.
+    """
+    unit = require_admin_unit_scope(db, unit_id, admin)
+    email_clean = normalize_email(payload.email)
     full_name_clean = payload.full_name.strip()
     if len(full_name_clean) < 2:
         raise HTTPException(
@@ -560,14 +690,54 @@ def create_unit_teacher(
             detail="An account with this email address already exists.",
         )
 
+    invite_mode = payload.password is None
+    initial_password = secrets.token_urlsafe(32) if invite_mode else payload.password
     teacher = User(
         email=email_clean,
         full_name=full_name_clean,
-        hashed_password=hash_password(payload.password),
+        hashed_password=hash_password(initial_password),
         role="teacher",
-        is_active=True,
+        is_active=not invite_mode,
+        account_status="invited" if invite_mode else "active",
+        token_version=0,
     )
     db.add(teacher)
+    db.flush()
+
+    if invite_mode:
+        raw_token, invitation_url, expires_at, email_sent = _issue_teacher_invitation(
+            db,
+            teacher,
+            admin,
+            unit=unit,
+            event_type="invitation_created",
+        )
+        return InstitutionalTeacherResponse(
+            id=teacher.id,
+            email=teacher.email,
+            full_name=teacher.full_name,
+            role=teacher.role,
+            is_active=teacher.is_active,
+            account_status=teacher.account_status,
+            assigned_subject_count=0,
+            created_at=teacher.created_at,
+            invitation_token=raw_token,
+            invitation_url=invitation_url,
+            invitation_expires_at=expires_at,
+            invitation_email_sent=email_sent,
+        )
+
+    record_security_event(
+        db,
+        event_type="teacher_created_direct",
+        outcome="success",
+        actor_user_id=admin.id,
+        target_user_id=teacher.id,
+        institution_id=unit.institution_id,
+        academic_unit_id=unit.id,
+        detail="Active teacher account created directly by admin",
+        commit=False,
+    )
     db.commit()
     db.refresh(teacher)
     return InstitutionalTeacherResponse(
@@ -576,9 +746,85 @@ def create_unit_teacher(
         full_name=teacher.full_name,
         role=teacher.role,
         is_active=teacher.is_active,
+        account_status=teacher.account_status,
         assigned_subject_count=0,
         created_at=teacher.created_at,
     )
+
+
+def reinvite_unit_teacher(
+    db: Session,
+    unit_id: int,
+    teacher_id: int,
+    admin: User,
+) -> InstitutionalTeacherResponse:
+    """Re-issue a fresh single-use invitation link for an invited Teacher account."""
+    unit = require_admin_unit_scope(db, unit_id, admin)
+    teacher = db.query(User).filter(User.id == teacher_id).first()
+    if not teacher or teacher.role != "teacher":
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Teacher account not found.",
+        )
+    account_status = getattr(teacher, "account_status", "active") or "active"
+    if account_status not in ("invited", "pending_activation"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invitations can only be re-issued for pending or invited teacher accounts.",
+        )
+    _verify_admin_invitation_scope(db, teacher, unit, admin, action="invitation_resend")
+    raw_token, invitation_url, expires_at, email_sent = _issue_teacher_invitation(
+        db,
+        teacher,
+        admin,
+        unit=unit,
+        event_type="invitation_resent",
+    )
+    counts = _teacher_unit_assignment_counts(db, unit_id)
+    return InstitutionalTeacherResponse(
+        id=teacher.id,
+        email=teacher.email,
+        full_name=teacher.full_name,
+        role=teacher.role,
+        is_active=teacher.is_active,
+        account_status=teacher.account_status,
+        assigned_subject_count=counts.get(teacher.id, 0),
+        created_at=teacher.created_at,
+        invitation_token=raw_token,
+        invitation_url=invitation_url,
+        invitation_expires_at=expires_at,
+        invitation_email_sent=email_sent,
+    )
+
+
+def revoke_unit_teacher_invite(
+    db: Session,
+    unit_id: int,
+    teacher_id: int,
+    admin: User,
+) -> None:
+    """Revoke all unused invitation tokens for a pending/invited Teacher account."""
+    unit = require_admin_unit_scope(db, unit_id, admin)
+    teacher = db.query(User).filter(User.id == teacher_id).first()
+    if not teacher or teacher.role != "teacher":
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Teacher account not found.",
+        )
+    _verify_admin_invitation_scope(db, teacher, unit, admin, action="invitation_revoke")
+    invalidate_user_tokens(db, teacher.id, "invitation")
+    record_security_event(
+        db,
+        event_type="invitation_revoked",
+        outcome="success",
+        actor_user_id=admin.id,
+        target_user_id=teacher.id,
+        institution_id=unit.institution_id,
+        academic_unit_id=unit.id,
+        detail="Unused teacher invitation tokens revoked",
+        commit=False,
+    )
+    db.commit()
 
 
 def update_unit_teacher_status(
@@ -634,7 +880,30 @@ def update_unit_teacher_status(
             ),
         )
 
+    current_status = getattr(teacher, "account_status", "active") or "active"
+    if payload.is_active is True and current_status in ("invited", "pending_activation"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invited teacher accounts must complete activation via their invitation link.",
+        )
+
     teacher.is_active = payload.is_active
+    teacher.account_status = "active" if payload.is_active else "suspended"
+    if not payload.is_active:
+        teacher.token_version = int(getattr(teacher, "token_version", 0) or 0) + 1
+        invalidate_user_tokens(db, teacher.id, "invitation")
+        invalidate_user_tokens(db, teacher.id, "password_reset")
+        invalidate_user_tokens(db, teacher.id, "mfa_challenge")
+    record_security_event(
+        db,
+        event_type="account_reactivated" if payload.is_active else "account_suspended",
+        outcome="success",
+        actor_user_id=admin.id,
+        target_user_id=teacher.id,
+        academic_unit_id=unit_id,
+        detail="Teacher account reactivated" if payload.is_active else "Teacher account suspended and sessions revoked",
+        commit=False,
+    )
     db.commit()
     db.refresh(teacher)
     counts = _teacher_unit_assignment_counts(db, unit_id)
@@ -644,6 +913,7 @@ def update_unit_teacher_status(
         full_name=teacher.full_name,
         role=teacher.role,
         is_active=teacher.is_active,
+        account_status=teacher.account_status,
         assigned_subject_count=counts.get(teacher.id, 0),
         created_at=teacher.created_at,
     )
@@ -878,7 +1148,12 @@ def enroll_student_in_class_for_admin(
                 detail="Student account not found.",
             )
 
-    if not student or not student.is_active or student.role != "student":
+    if (
+        not student
+        or not student.is_active
+        or (getattr(student, "account_status", "active") or "active") != "active"
+        or student.role != "student"
+    ):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Target user must be an active student account.",
@@ -936,3 +1211,177 @@ def remove_student_from_class_for_admin(
 
     db.delete(enrollment)
     db.commit()
+
+
+def list_unit_verified_students(
+    db: Session,
+    unit_id: int,
+    admin: User,
+) -> List[VerifiedStudentRecord]:
+    """List verified student roster records inside unit_id after enforcing Admin scope."""
+    require_admin_unit_scope(db, unit_id, admin)
+    return (
+        db.query(VerifiedStudentRecord)
+        .filter(VerifiedStudentRecord.academic_unit_id == unit_id)
+        .order_by(VerifiedStudentRecord.created_at.desc(), VerifiedStudentRecord.id.desc())
+        .all()
+    )
+
+
+def create_unit_verified_student(
+    db: Session,
+    unit_id: int,
+    admin: User,
+    payload: VerifiedStudentCreateRequest,
+) -> VerifiedStudentRecord:
+    """Add an authorized student email/roll number to the verified institutional roster."""
+    require_admin_unit_scope(db, unit_id, admin)
+    email_clean = normalize_email(payload.email)
+    if db.query(VerifiedStudentRecord).filter(VerifiedStudentRecord.email == email_clean).first():
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="A verified student record for this email already exists.",
+        )
+
+    class_id = None
+    if payload.class_id is not None:
+        cls = (
+            db.query(Class)
+            .filter(Class.id == payload.class_id, Class.academic_unit_id == unit_id)
+            .first()
+        )
+        if not cls:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Class does not exist within this academic unit.",
+            )
+        class_id = cls.id
+
+    roll_clean = payload.roll_number.strip() if payload.roll_number and payload.roll_number.strip() else None
+    name_clean = payload.full_name.strip() if payload.full_name and payload.full_name.strip() else None
+
+    record = VerifiedStudentRecord(
+        email=email_clean,
+        roll_number=roll_clean,
+        full_name=name_clean,
+        academic_unit_id=unit_id,
+        class_id=class_id,
+        status="pending",
+        created_by_id=admin.id,
+    )
+    db.add(record)
+    record_security_event(
+        db,
+        event_type="student_roster_added",
+        outcome="success",
+        actor_user_id=admin.id,
+        academic_unit_id=unit_id,
+        detail="Verified student roster record added",
+        commit=False,
+    )
+    db.commit()
+    db.refresh(record)
+    return record
+
+
+def revoke_unit_verified_student(
+    db: Session,
+    unit_id: int,
+    record_id: int,
+    admin: User,
+) -> None:
+    """Revoke a pending verified student roster record inside Admin scope."""
+    require_admin_unit_scope(db, unit_id, admin)
+    record = (
+        db.query(VerifiedStudentRecord)
+        .filter(
+            VerifiedStudentRecord.id == record_id,
+            VerifiedStudentRecord.academic_unit_id == unit_id,
+        )
+        .first()
+    )
+    if not record:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Verified student record not found in this academic unit.",
+        )
+    if record.status == "registered":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Cannot revoke a roster record that has already been registered.",
+        )
+    record.status = "revoked"
+    record_security_event(
+        db,
+        event_type="student_roster_revoked",
+        outcome="success",
+        actor_user_id=admin.id,
+        academic_unit_id=unit_id,
+        detail="Verified student roster record revoked",
+        commit=False,
+    )
+    db.commit()
+
+
+def list_scoped_security_audit_logs(
+    db: Session,
+    admin: User,
+    *,
+    event_type: Optional[str] = None,
+    outcome: Optional[str] = None,
+    limit: int = 50,
+    offset: int = 0,
+) -> tuple[List[SecurityAuditLog], int]:
+    """
+    Returns append-only security audit events strictly restricted to the Admin's
+    authorized academic unit scope (and institution), plus the Admin's own events.
+    """
+    from sqlalchemy import or_
+
+    unit_ids = get_admin_unit_ids(db, admin)
+    if not unit_ids:
+        return [], 0
+
+    institution_ids = [
+        row[0]
+        for row in (
+            db.query(AcademicUnit.institution_id)
+            .filter(AcademicUnit.id.in_(unit_ids))
+            .distinct()
+            .all()
+        )
+    ]
+
+    query = db.query(SecurityAuditLog).filter(
+        or_(
+            SecurityAuditLog.academic_unit_id.in_(unit_ids),
+            (
+                SecurityAuditLog.academic_unit_id.is_(None)
+                & (SecurityAuditLog.institution_id.in_(institution_ids))
+                & or_(
+                    SecurityAuditLog.actor_user_id == admin.id,
+                    SecurityAuditLog.target_user_id == admin.id,
+                )
+            ),
+        )
+    )
+    if institution_ids:
+        query = query.filter(
+            or_(
+                SecurityAuditLog.institution_id.in_(institution_ids),
+                SecurityAuditLog.institution_id.is_(None),
+            )
+        )
+    if event_type and event_type.strip():
+        query = query.filter(SecurityAuditLog.event_type == event_type.strip())
+    if outcome and outcome.strip():
+        query = query.filter(SecurityAuditLog.outcome == outcome.strip())
+
+    total = query.count()
+    items = (
+        query.order_by(SecurityAuditLog.created_at.desc(), SecurityAuditLog.id.desc())
+        .offset(max(0, offset))
+        .limit(max(1, min(100, limit)))
+        .all()
+    )
+    return items, total

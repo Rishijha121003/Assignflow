@@ -1,12 +1,4 @@
-import {
-  Award,
-  CheckCircle2,
-  ClipboardList,
-  Clock,
-  Download,
-  FileUp,
-  Search,
-} from "lucide-react";
+import { Download, FileUp, Search } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Card, CardContent } from "@/components/ui/Card";
@@ -66,7 +58,11 @@ export function StudentAssignmentsPage() {
     const now = Date.now();
     const query = searchTerm.trim().toLowerCase();
     return assignments.filter((a) => {
-      if (query && !a.title.toLowerCase().includes(query) && !a.subject.toLowerCase().includes(query)) {
+      if (
+        query &&
+        !a.title.toLowerCase().includes(query) &&
+        !a.subject.toLowerCase().includes(query)
+      ) {
         return false;
       }
       if (classFilter !== "all" && String(a.class_id ?? "") !== classFilter) {
@@ -86,67 +82,36 @@ export function StudentAssignmentsPage() {
   const isError = assignmentsQuery.isError || submissionsQuery.isError;
 
   return (
-    <div className="space-y-6">
+    <div className="flex flex-col gap-5 sm:gap-6">
       <div>
-        <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
+        <h1 className="font-display text-[22px] sm:text-[26px] font-bold tracking-[-0.3px] text-[#181A33]">
           My Assignments
         </h1>
-        <p className="text-sm text-slate-500 mt-1">
-          View coursework instructions, submit PDF/DOCX work, and check released grades.
+        <p className="text-sm text-[#5C6278] mt-0.5">
+          Track upcoming deadlines, download briefs, and upload your coursework.
         </p>
-        <div className="h-[3px] w-9 rounded-full bg-[#3478F6] mt-2.5" />
       </div>
 
-      <section className="grid grid-cols-2 lg:grid-cols-4 gap-4" aria-label="Student Assignment Overview">
-        <Card className="p-4">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-slate-500">Total Assignments</span>
-            <ClipboardList className="h-4 w-4 text-blue-600" />
-          </div>
-          <div className="text-2xl font-extrabold text-slate-900 mt-2">{counts.total}</div>
-        </Card>
-        <Card className="p-4">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-slate-500">Pending</span>
-            <Clock className="h-4 w-4 text-amber-600" />
-          </div>
-          <div className="text-2xl font-extrabold text-slate-900 mt-2">{counts.pending}</div>
-        </Card>
-        <Card className="p-4">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-slate-500">Submitted</span>
-            <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-          </div>
-          <div className="text-2xl font-extrabold text-slate-900 mt-2">{counts.submitted}</div>
-        </Card>
-        <Card className="p-4">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-slate-500">Evaluated</span>
-            <Award className="h-4 w-4 text-slate-700" />
-          </div>
-          <div className="text-2xl font-extrabold text-slate-900 mt-2">{counts.evaluated}</div>
-        </Card>
-      </section>
-
-      <Card className="p-4 space-y-3">
-        <div className="flex flex-wrap gap-2">
+      {/* Filter Pills + Search */}
+      <Card className="p-4 space-y-3.5">
+        <div className="flex flex-wrap gap-1.5 rounded-full bg-[#EEF1F8] p-1 w-fit max-w-full">
           {(
             [
-              ["all", "All"],
-              ["upcoming", "Upcoming"],
-              ["pending", "Pending"],
-              ["submitted", "Submitted"],
-              ["evaluated", "Evaluated"],
+              ["all", `All (${counts.total})`],
+              ["upcoming", "Due Soon"],
+              ["pending", `Pending (${counts.pending})`],
+              ["submitted", `Submitted (${counts.submitted})`],
+              ["evaluated", `Graded (${counts.evaluated})`],
             ] as const
           ).map(([key, label]) => (
             <button
               key={key}
               type="button"
               onClick={() => setActiveTab(key)}
-              className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3478F6] ${
+              className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5B52E5] ${
                 activeTab === key
-                  ? "bg-[#3478F6] text-white"
-                  : "bg-[#F5F8FF] text-[#64748B] hover:bg-[#E8F1FF] hover:text-[#111B3A]"
+                  ? "bg-[#5B52E5] text-white shadow-2xs"
+                  : "text-[#5C6278] hover:text-[#181A33]"
               }`}
             >
               {label}
@@ -156,14 +121,14 @@ export function StudentAssignmentsPage() {
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div className="relative">
-            <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <Search className="h-4 w-4 text-[#5C6278] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               placeholder="Search assignments..."
               aria-label="Search assignments"
-              className="h-10 w-full rounded-[10px] border border-slate-200 bg-white pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 outline-none focus:border-[#3478F6]"
+              className="h-10 w-full rounded-full border border-[#E4E8F2] bg-[#F4F6FB] pl-9 pr-3.5 text-sm text-[#181A33] placeholder:text-[#5C6278]/70 outline-none focus:bg-white focus:border-[#5B52E5]"
             />
           </div>
 
@@ -171,7 +136,7 @@ export function StudentAssignmentsPage() {
             aria-label="Filter by class"
             value={classFilter}
             onChange={(e) => setClassFilter(e.target.value)}
-            className="h-10 rounded-[10px] border border-slate-200 bg-white px-3 text-sm text-slate-700 outline-none focus:border-[#3478F6]"
+            className="h-10 rounded-full border border-[#E4E8F2] bg-white px-3.5 text-sm text-[#181A33] outline-none focus:border-[#5B52E5]"
           >
             <option value="all">All Enrolled Classes</option>
             {classes.map((cls) => (
@@ -184,7 +149,10 @@ export function StudentAssignmentsPage() {
       </Card>
 
       {downloadError ? (
-        <div className="rounded-xl border border-red-200 bg-red-50/90 px-4 py-2.5 text-xs font-medium text-red-700">
+        <div
+          role="alert"
+          className="rounded-[14px] border border-red-200 bg-red-50 px-4 py-2.5 text-xs font-medium text-red-700"
+        >
           {downloadError}
         </div>
       ) : null}
@@ -247,18 +215,26 @@ export function StudentAssignmentsPage() {
             const isReleased = sub?.status === "released";
 
             return (
-              <Card key={item.id} className="p-5 flex flex-col justify-between gap-4">
+              <div
+                key={item.id}
+                className="rounded-[18px] border border-[#E4E8F2] bg-white p-5 flex flex-col justify-between gap-4 hover:-translate-y-0.5 hover:shadow-sm transition-all"
+              >
                 <div className="space-y-2.5">
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
-                      <h2 className="text-base font-bold text-slate-900 truncate">{item.title}</h2>
-                      <p className="text-xs text-slate-500 mt-0.5">
-                        {item.class_name || "Class"} &middot; {item.subject} &middot; Unit {item.unit}
+                      <span className="font-mono text-[11px] font-medium bg-[#EAE8FE] text-[#5B52E5] px-2 py-0.5 rounded-full">
+                        {item.class_name || "Class"}
+                      </span>
+                      <h2 className="font-display text-[17px] font-semibold text-[#181A33] mt-1.5 break-words">
+                        {item.title}
+                      </h2>
+                      <p className="text-xs text-[#5C6278] mt-0.5">
+                        {item.subject} &middot; Unit {item.unit}
                       </p>
                     </div>
                     {sub ? (
-                      <Badge tone={isReleased ? "emerald" : "amber"} className="shrink-0">
-                        {isReleased ? "Evaluated" : "Submitted"}
+                      <Badge tone={isReleased ? "mint" : "amber"} className="shrink-0">
+                        {isReleased ? "Graded" : "Submitted"}
                       </Badge>
                     ) : isOverdue ? (
                       <Badge tone="red" className="shrink-0">
@@ -266,19 +242,19 @@ export function StudentAssignmentsPage() {
                       </Badge>
                     ) : (
                       <Badge tone="blue" className="shrink-0">
-                        Upcoming
+                        Due Soon
                       </Badge>
                     )}
                   </div>
 
                   {item.description ? (
-                    <p className="text-xs text-slate-600 line-clamp-2">{item.description}</p>
+                    <p className="text-xs text-[#5C6278] line-clamp-2">{item.description}</p>
                   ) : null}
 
-                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500">
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[#5C6278]">
                     <span>
                       Due:{" "}
-                      <strong className={isOverdue ? "text-red-600" : "text-slate-700"}>
+                      <strong className={isOverdue ? "text-red-600" : "text-[#181A33]"}>
                         {new Date(item.due_date).toLocaleDateString(undefined, {
                           month: "short",
                           day: "numeric",
@@ -286,29 +262,30 @@ export function StudentAssignmentsPage() {
                         })}
                       </strong>
                     </span>
-                    <span>Max Marks: {item.max_marks}</span>
+                    <span className="font-mono tabular-nums">{item.max_marks} pts</span>
                   </div>
 
                   {isReleased && sub ? (
-                    <div className="rounded-lg border border-emerald-200 bg-emerald-50/75 px-3 py-2 text-xs">
-                      <div className="flex items-center justify-between font-bold text-emerald-900">
+                    <div className="rounded-[12px] border border-[#116530]/20 bg-[#E0F7E6]/65 px-3.5 py-2.5 text-xs">
+                      <div className="flex items-center justify-between font-semibold text-[#116530]">
                         <span>Released Grade</span>
-                        <span>
+                        <span className="font-mono tabular-nums">
                           {sub.grade !== null ? `${sub.grade} / ${sub.max_marks}` : "Released"}
                         </span>
                       </div>
                       {sub.feedback ? (
-                        <p className="text-slate-700 mt-1 line-clamp-2">{sub.feedback}</p>
+                        <p className="text-[#181A33] mt-1 line-clamp-2">{sub.feedback}</p>
                       ) : null}
                     </div>
                   ) : sub ? (
-                    <p className="text-xs text-slate-500">
-                      Submitted {new Date(sub.submitted_at).toLocaleDateString()} &middot; Pending Review
+                    <p className="text-xs text-[#5C6278]">
+                      Submitted {new Date(sub.submitted_at).toLocaleDateString()} &middot; Pending
+                      Review
                     </p>
                   ) : null}
                 </div>
 
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200/70">
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-[#E4E8F2]">
                   {item.download_url ? (
                     <button
                       type="button"
@@ -323,13 +300,13 @@ export function StudentAssignmentsPage() {
                           )
                         );
                       }}
-                      className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:underline cursor-pointer"
+                      className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#5B52E5] hover:underline cursor-pointer"
                     >
                       <Download className="h-3.5 w-3.5" />
                       Question PDF
                     </button>
                   ) : (
-                    <span className="text-xs text-slate-400">No attachment</span>
+                    <span className="text-xs text-[#5C6278]/70">No attachment</span>
                   )}
 
                   <Button
@@ -341,7 +318,7 @@ export function StudentAssignmentsPage() {
                     {sub ? "View Submission" : "Upload Work"}
                   </Button>
                 </div>
-              </Card>
+              </div>
             );
           })}
         </div>

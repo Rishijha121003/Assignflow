@@ -25,6 +25,7 @@ describe("FilePreviewDialog", () => {
     const htmlFrame = await screen.findByTitle("essay.docx");
     expect(htmlFrame).toHaveAttribute("src", "blob:docx-html");
     expect(htmlFrame).toHaveAttribute("sandbox", "");
+    expect(screen.queryByRole("link", { name: /open in new tab/i })).not.toBeInTheDocument();
     expect(htmlFrame.className).toContain("w-full");
     expect(htmlFrame.className).toContain("flex-1");
     expect(htmlFrame.className).toContain("min-h-0");
@@ -117,6 +118,68 @@ describe("FilePreviewDialog", () => {
     expect(screen.getByText(/preview unavailable/i)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /download file/i }));
     expect(downloadSpy).toHaveBeenCalledWith("/api/download/11", "archive.zip");
+  });
+
+  it("sandboxes SVG and XHTML active previews and disables Open in New Tab while allowing raster images", async () => {
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    vi.spyOn(apiClient, "fetchAuthenticatedPreview")
+      .mockResolvedValueOnce({
+        objectUrl: "blob:untrusted-svg",
+        contentType: "image/svg+xml",
+      })
+      .mockResolvedValueOnce({
+        objectUrl: "blob:untrusted-xhtml",
+        contentType: "application/xhtml+xml; charset=utf-8",
+      })
+      .mockResolvedValueOnce({
+        objectUrl: "blob:safe-png",
+        contentType: "image/png",
+      });
+
+    const { rerender } = render(
+      <FilePreviewDialog
+        open
+        title="diagram.svg"
+        previewUrl="/api/preview/svg"
+        downloadUrl="/api/download/svg"
+        onClose={() => {}}
+      />
+    );
+
+    const svgFrame = await screen.findByTitle("diagram.svg");
+    expect(svgFrame).toHaveAttribute("sandbox", "");
+    expect(screen.queryByRole("link", { name: /open in new tab/i })).not.toBeInTheDocument();
+
+    rerender(
+      <FilePreviewDialog
+        open
+        title="doc.xhtml"
+        previewUrl="/api/preview/xhtml"
+        downloadUrl="/api/download/xhtml"
+        onClose={() => {}}
+      />
+    );
+
+    const xhtmlFrame = await screen.findByTitle("doc.xhtml");
+    expect(xhtmlFrame).toHaveAttribute("sandbox", "");
+    expect(screen.queryByRole("link", { name: /open in new tab/i })).not.toBeInTheDocument();
+
+    rerender(
+      <FilePreviewDialog
+        open
+        title="photo.png"
+        previewUrl="/api/preview/png"
+        downloadUrl="/api/download/png"
+        onClose={() => {}}
+      />
+    );
+
+    const img = await screen.findByRole("img", { name: "photo.png" });
+    expect(img).toHaveAttribute("src", "blob:safe-png");
+    expect(screen.getByRole("link", { name: /open in new tab/i })).toHaveAttribute(
+      "href",
+      "blob:safe-png"
+    );
   });
 });
 
