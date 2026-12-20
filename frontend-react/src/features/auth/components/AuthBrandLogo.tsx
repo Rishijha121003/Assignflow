@@ -24,7 +24,7 @@ export function AuthBrandLogo({
         className
       )}
     >
-      {/* Open-book + graduation-cap academic emblem matching AssignFlow 2.0 */}
+      {/* Open-book + graduation-cap academic emblem matching AssignFlow */}
       <svg
         width={isInverse ? 48 : 34}
         height={isInverse ? 44 : 32}

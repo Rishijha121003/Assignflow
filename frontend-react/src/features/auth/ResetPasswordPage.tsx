@@ -97,7 +97,7 @@ export function ResetPasswordPage() {
 
         <div className="relative z-10 flex-1 flex flex-col justify-between px-6 py-7 sm:px-10 sm:py-8 lg:absolute lg:inset-y-0 lg:left-0 lg:w-1/2 lg:px-12 lg:py-9 bg-white">
           <div className="hidden lg:block shrink-0">
-            <AuthBrandLogo variant="light" showVersion />
+            <AuthBrandLogo variant="light" />
           </div>
 
           <section

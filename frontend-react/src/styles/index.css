@@ -1,7 +1,7 @@
 @import "tailwindcss";
 
 @theme {
-  /* AssignFlow 2.0 Stitch Design Tokens */
+  /* AssignFlow Stitch Design Tokens */
   --color-primary: #5b52e5;
   --color-primary-hover: #4b42d6;
   --color-on-primary: #ffffff;
